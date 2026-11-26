@@ -1,0 +1,393 @@
+\name{simulate_rating_designs}
+\alias{simulate_rating_designs}
+\title{Simulate and Refit Ordinal Ratings Under Candidate Assignments}
+\description{
+Compares examinee scoring error and the proportion of usable calibrations
+under a rating scale or partial credit model and an explicit rater panel.
+}
+\usage{
+simulate_rating_designs(comparison, thresholds, rater_severity,
+                        criterion_difficulty, nsim = 100L, ability_sd = 1,
+                        rating_min = 0L, batch_size = 10L, threads = 1L,
+                        model = c("RSM", "PCM"),
+                        method = c("MML", "JML", "CML", "JML_jeffreys"),
+                        person_score = c("auto", "EAP", "WLE"),
+                        mml_population = c("fixed_standard_normal", "estimate"),
+                        ability_mean = 0, reference_plan = NULL,
+                        seed = NULL, replicate_ids = seq_len(nsim),
+                        rater_contrasts = NULL, interval_level = 0.95,
+                        keep_scores = FALSE, cell_missing = 0, rater_dropout = 0,
+                        allow_partial = FALSE, rater_anchors = NULL,
+                        keep_diagnostics = FALSE)
+}
+\arguments{
+  \item{cell_missing, rater_dropout}{Probabilities in [0,1] for independent cell
+  loss and whole-rater dropout per replication. Require explicit seed. Missingness
+  uses separate substreams and preserves the original generated ratings.}
+  \item{allow_partial}{Allow incomplete planned rubrics when TRUE. Default FALSE.
+  Realized missingness can produce partial rubrics regardless of this option.}
+  \item{rater_anchors}{Optional named vector fixing every planned rater to its
+  known generating severity. RSM/PCM only; inaccurate/partial calibration and
+  rater interval contrasts with fixed raters are not supported.}
+
+  \item{keep_diagnostics}{Retain facet-level reliability and level-specific fit
+  diagnostics in the diagnostics component. Default FALSE. Tables preserve
+  planned levels and unavailable values; no fitted models are retained.}
+  \item{keep_scores}{Retain person-level truth, estimates and evaluation states
+  for post-hoc cut-score comparisons. Default FALSE avoids storage proportional
+  to persons times replications times designs. Person estimates are shifted
+  back to the generating ability origin for common-cut comparisons. Fair scores
+  are retained only when a common reference plan is requested.}
+
+  \item{rater_contrasts}{Optional named list of named numeric weight vectors,
+  for example \code{list(a_minus_b = c(a = 1, b = -1))}. Weights must sum to
+  zero (relative tolerance 1e-10), not all be zero, and refer to raters in
+  every candidate. Enables model-covariance normal Wald interval evaluation.}
+  \item{interval_level}{Confidence level strictly between zero and one.}
+
+  \item{seed}{Optional nonnegative integer seed for independent L'Ecuyer-CMRG
+  replication streams. This mode restores the caller's RNG state. The default
+  NULL retains the sequential random stream controlled by \code{set.seed()}.}
+  \item{replicate_ids}{Distinct positive integer replication numbers, length
+  \code{nsim}. Nondefault numbers require an explicit \code{seed}. Use these
+  to rerun or split specified replications without fitting earlier ones.
+  Stream advancement takes time proportional to the largest requested ID.}
+
+  \item{reference_plan}{Optional common data frame of unique \code{Rater} and
+  \code{Criterion} cells and positive finite \code{Weight} values (default
+  equal weights). Every level must occur in every candidate. Weights are
+  normalized and stored in \code{settings}. Enables Fair Average recovery.}
+  \item{mml_population}{MML population model. The default retains a fixed
+  standard normal distribution on the fitted location scale. Use
+  \code{"estimate"} to estimate the population mean and SD from each replicate
+  through \code{population_formula = ~1}. Explicit use with another calibration
+  method is an error. Generating values are never supplied to the estimator.}
+  \item{ability_mean}{Finite mean of the generating normal ability distribution,
+  before the facet/step location adjustment. Does not set the fitted mean.}
+  \item{model}{Generating and fitted model: RSM or criterion-specific PCM.}
+  \item{method}{Calibration method passed to \code{mfrmr::mfrm_batch_fit()}.}
+  \item{person_score}{For MML, auto selects EAP; WLE may be selected explicitly.
+  CML uses WLE (auto or WLE). JML and Jeffreys-penalized JML require auto and
+  retain their corresponding joint estimates. Unsupported combinations are errors.}
+  \item{batch_size}{Maximum number of fitted objects and realized missing-data
+  tables retained in each batch. Complete designs reuse the planned table and
+  connectivity audit. This does not bound the complete generated score matrix. Changing
+  this value preserves the generated draws for a fixed seed.}
+  \item{threads}{Positive number of C++ workers passed to
+  \code{mfrmr::mfrm_batch_fit()}. Default one. The engine applies its CRAN
+  core limit. This parallelizes replications, not one large calibration.}
+
+  \item{comparison}{Result of \code{compare_rating_designs()}.}
+  \item{thresholds}{Finite common adjacent-category thresholds in logit units,
+  in step order. A vector of length three defines four categories. Thresholds
+  may be disordered. For PCM, a named list with one vector per criterion,
+  all of the same length. Step means need not be zero; they contribute to
+  criterion location and to the truth location adjustment described below.}
+  \item{rater_severity}{Named numeric vector with one fixed severity per
+  planned rater across all designs. Higher values imply lower ratings.}
+  \item{criterion_difficulty}{Named numeric vector with one fixed difficulty
+  per planned criterion. Higher values imply lower ratings.}
+  \item{nsim}{Number of planned replications per candidate.}
+  \item{ability_sd}{Population standard deviation of simulated examinee
+  abilities in logits. This controls generation, not the fitted population SD.}
+  \item{rating_min}{Lowest integer score. The other category labels are
+  consecutive integers.}
+}
+\details{
+  The default fixed MML distribution is deliberately retained for reproducibility.
+  It need not match the generating distribution: the generating mean on the
+  fitted scale is \code{ability_mean - TruthLocationShift}. Nonzero facet or
+  step means can change this even when \code{ability_mean = 0}.
+  \code{PopulationMode}, \code{TruthPopulationMean}, \code{TruthPopulationSD},
+  and \code{FixedPopulationMatchesTruth} describe this distinction in both
+  summaries and replication tables. The match flag uses tolerance 1e-10 and
+  is \code{NA} for estimated or inapplicable population models, not a test of fit.
+  \code{PopulationMean} and \code{PopulationSD} in replication tables record
+  the fitted values, including returned values from non-ready fits; interpret
+  them alongside convergence and readiness. They are \code{NA} for non-MML,
+  unattempted or failed fits. Estimating a population can itself be unstable
+  near zero variance or with little information; it does not guarantee readiness.
+
+  MML uses the engine's default quadrature. This function does not independently
+  verify stability across quadrature settings; engine readiness alone does not
+  establish integration accuracy or nominal interval coverage. Restricting models
+  to RSM and PCM does not remove this numerical limitation.
+
+  Per-replication results retain convergence, the engine-reported iteration
+  count, inference readiness and exclusion reasons. Failed and unattempted
+  replications remain visible. Recovery is evaluated separately for persons
+  and raters after the common readiness and category-support checks.
+
+  The adjacent-category logit for step \eqn{k} is examinee ability minus
+  rater severity, criterion difficulty, and threshold \eqn{k} (specific to the criterion for PCM). Rater and
+  criterion effects are held fixed. Each replication draws new normally
+  distributed examinee abilities. Ratings are conditionally independent, and
+  an identical rating cell in two candidates gets the same draw. Set the R
+  random seed before calling this function for a reproducible comparison.
+
+  By default connected designs with complete rubrics are attempted.
+  Use allow_partial for incomplete planned rubrics. Disconnected designs
+  require the explicit known-rater calibration option; without it they are
+  unattempted. Budget checks
+  are available from \code{comparison} and do not stop a simulation. Fits
+  use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.3.2 or later, with
+  the requested calibration and scoring methods. Generating values are not passed to the estimator except for explicitly
+  supplied known rater anchors.
+
+  A replication is usable when the engine reports inference readiness, each
+  declared category occurs for each step owner (globally for RSM, separately
+  for every criterion for PCM), and every examinee has a finite score estimate.
+  \code{MissingCategories} counts globally absent categories;
+  \code{MissingStepCategories} sums absent owner-category combinations.
+  This full-support policy is stricter than engine inference readiness.
+  Fitting errors remain attempted and unusable, with status \code{fit_error}.
+  A failed batch is retried one replication at a time to isolate failures.
+
+  Examinee RMSE compares the selected scores with generated abilities minus
+  \code{TruthLocationShift}: the unweighted mean severity of the candidate
+  panel, plus mean criterion difficulty, plus the mean of owner step means.
+  This expresses truth on the engine's zero-sum facet and step scale; estimates
+  are not aligned to truth using a fitted shift or rescaling. \code{ScoreMethod}
+  records the effective scoring method. EAP shrinkage and joint or WLE scoring
+  have different error properties: RMSE alone does not rank calibration methods. Rater RMSE uses errors in severity relative to the panel's mean,
+  so its comparison set varies with the panel. Rater RMSE is unavailable for
+  a single-rater panel. Rater recovery requires all panel estimates to be
+  finite, but does not require every person score to be finite. It never
+  silently drops raters and redefines the panel. Accuracy measures are
+  conditional on their respective evaluation criteria. Results describe the supplied scenario with a single latent
+  ability and full category support. They do not establish a universal
+  minimum sample size.
+}
+\section{Reproducibility and saved conditions}{
+With an explicit \code{seed}, replication IDs select independent
+L'Ecuyer-CMRG streams. Ability uses the first substream; each rater/criterion
+combination uses a distinct subsequent substream, with persons in radix order.
+This preserves existing draws when adding rating cells or candidates, increasing
+\code{nsim}, changing batch/workers, or selecting replications in separate
+calls, provided the Person, Rater and Criterion ID sets and generating
+parameters are unchanged. Adding or removing IDs changes the stream mapping;
+this is not a guarantee for changing panel membership or sample sizes.
+
+\code{randomization} records the seed, generator version, ID sets, requested
+replication IDs and their stream states. Together with \code{settings}, this
+allows checking whether separate runs share generation conditions. Equal
+replication numbers or seeds alone are insufficient. No automatic pooling or
+cross-run paired comparison is performed. Different generating parameters
+may share underlying random numbers but do not represent the same generated
+data. The caller's RNG kind and state are restored, including on generation
+errors. Box-Muller normal RNG is rejected in this mode because its cached
+normal variate is not stored in \code{.Random.seed}; select Inversion before
+calling. Only requested rating cells are retained, although uniforms for the
+full person roster are drawn within each used rater/criterion block.
+
+The following sequential-mode restrictions apply when \code{seed = NULL}.
+
+Results include a \code{conditions} table keyed by \code{Design}, containing
+planned counts, minimum and maximum raters per essay, generating and fitted
+models, scoring and population methods, and fixed-panel/missingness
+assumptions. With stochastic loss, the conditions table leaves
+\code{ObservedRatingCells} as NA; actual observed counts are recorded for
+each replication in \code{replicates}. Assignment source
+is recorded as supplied design: a construction algorithm is not inferred
+from a candidate's name. The actual assignments remain in \code{comparison}.
+
+With identical initial RNG state, settings and union of rating cells, candidate
+order, input-row order, batch size and worker count preserve generated draws.
+Numerical estimates may differ at floating-point precision across environments.
+IDs are ordered using radix ordering. The first candidate remains the reference
+for paired differences; reordering candidates therefore changes that reference.
+Adding a candidate that adds new cells, changing \code{nsim}, or splitting
+replications across separate calls is not currently guaranteed to preserve
+existing draws. Replicate numbers are local to the returned object: never join
+separate runs as paired observations solely by their replicate numbers.
+
+\code{provenance} records R and package versions, platform, RNG kind, initial
+RNG state and state after generation, and draw-order version. The initial state
+can be restored with \code{assign(".Random.seed", x$provenance$rng_initial,
+envir = .GlobalEnv)} before replaying the same settings in a compatible R
+environment. States are \code{NULL} when no design was attempted. Sequential simulation advances the user's random stream; explicit-seed
+simulation restores it. Explicit-seed states are in \code{randomization};
+its RNG kind describes generation, while \code{provenance$rng_kind} records
+the caller environment. \code{schema_version = 1L} identifies this
+metadata layout; older results without this field remain legacy results, not
+reconstructed records of RNG provenance. All settings and metadata survive
+\code{saveRDS()} and \code{readRDS()}. The canonical draw order changes the
+realizations obtained from seeds used with earlier development versions.
+}
+\section{Purpose-specific denominators}{
+  \code{Usable} and \code{PersonRMSE} retain the all-person requirement.
+  \code{PartialPersonRMSE} uses only finite person scores after the common
+  engine-readiness and full-step-support checks. Its target subset can differ
+  between replications or designs; it must not be interpreted as full-population
+  accuracy. When every score is available, the two RMSEs agree.
+  \code{PersonsFinite} and \code{RatersFinite} describe returned finite
+  estimates even when inference is blocked. They are \code{NA} for failed or
+  unattempted fits. \code{PersonsEvaluated} and \code{RatersEvaluated} count
+  estimates actually contributing to recovery, and are zero when blocked.
+  \code{RaterUsable} identifies replications contributing to rater RMSE.
+
+  \code{PersonStatus} distinguishes \code{all_scores}, \code{partial_scores},
+  and \code{no_finite_scores}; \code{RaterStatus} distinguishes
+  \code{all_raters}, \code{single_rater}, \code{unobserved_raters}, and
+  \code{nonfinite_rater_estimates}. Shared blocking states are
+  \code{not_attempted}, \code{fit_error}, \code{inference_not_ready}, and
+  \code{missing_step_categories}. Engine reasons remain in \code{Reason}.
+
+  Summary \code{PersonReplicates}, \code{PartialPersonReplicates}, and
+  \code{RaterReplicates} are the respective finite-RMSE denominators.
+  \code{MeanPartialPersonRMSE} is the mean of replication-level partial RMSEs,
+  not a pooled person-level RMSE; \code{PartialPersonMCSE} uses those
+  replications. \code{PersonEvaluationRate} is evaluated person scores divided
+  by all planned person scores across all replications, including unattempted
+  designs. \code{PlannedPersonScores}, \code{AttemptedPersonScores}, and
+  \code{EvaluatedPersonScores} expose these counts. This is availability for
+  recovery evaluation, not attainment of a precision target. Scores within a
+  replication are dependent; no binomial interval across person scores is
+  reported. \code{PlannedRaterEstimates} and \code{EvaluatedRaterEstimates}
+  give corresponding rater counts. \code{RaterUsableRate} uses attempted
+  replications as its denominator and is \code{NA} when none were attempted.
+}
+\section{Realized designs}{
+Planned rosters and assignments remain in comparison. Replication rows report
+ObservedRatingCells, ObservedPersons, ObservedRaters and ObservedComponents.
+Independent cell loss and rater dropout are applied after rating generation,
+without replacing lost ratings or enlarging the budget. Empty or unanchored
+disconnected realized designs are unattempted and remain in planned denominators.
+Missing person/rater estimates are matched back to the planned roster.
+Retained scores use Status (and FairStatus) = "not_observed" for people
+with no remaining ratings, separately from "nonfinite_score" for observed
+people with nonfinite estimates after the evaluation gates pass.
+RaterStatus = "unobserved_raters" identifies an incomplete observed panel
+when the evaluation gates pass; it does not diagnose numerical divergence.
+Reason distinguishes "unobserved_persons" from "nonfinite_person_scores".
+Location shifts use observed rater and criterion levels in each replication;
+summary TruthPopulationMean/FixedPopulationMatchesTruth are NA if they vary.
+This models independent missingness, not score-dependent missingness.
+
+With rater_anchors, all raters are fixed to known true values and the rater
+mean is not subtracted from the person origin. Readiness remains the engine's
+decision. Rater recovery is marked fixed_calibration and excluded from rater
+RMSE: knowing a parameter is not successful estimation of it. Anchor uncertainty,
+group anchoring and estimated calibration reuse are not modeled here.
+
+GMFRM simulation is not available.
+}
+\section{Rater severity contrast intervals}{
+Optional contrasts estimate the weighted sum of severity parameters on the
+logit scale. Zero-sum weights remove the arbitrary panel location origin.
+The true contrast uses generating severities; positive a-minus-b indicates
+that rater a is more severe. The model covariance comes from the public
+\code{vcov(fit, facet = "Rater", se_type = "model")} method. Variance is
+\eqn{c^T V c}, including off-diagonal covariance, and limits use a normal
+quantile. These are marginal, unadjusted intervals, not simultaneous intervals
+or sandwich intervals. The approximation depends on calibration method and
+information; nominal confidence does not guarantee finite-sample coverage.
+
+\code{contrast_intervals} retains every design/replication/contrast, truth,
+estimate, SE, limits, level, attempted/provided status, coverage and reason.
+The same engine-readiness and full-step-support gates apply, but finite scores
+for every person are not required. Failed or unattempted fits and missing or
+invalid covariance do not yield replacement intervals; Covered remains NA.
+Nonpositive contrast variance is rejected, not converted to a zero-width CI.
+
+\code{summary(x, type = "contrasts")} reports planned, attempted, provided and
+covered counts. ProvisionRate divides provided by all planned replications;
+ConditionalCoverage divides covered by provided; ProvidedAndCoveredRate divides
+covered by all planned replications. Without provided intervals conditional
+coverage and mean width are NA, while the all-planned rates are zero. MCSEs
+for these proportions use their respective Bernoulli denominators. Plug-in
+MCSE is zero at observed proportions zero or one, which does not establish
+certainty. WidthMCSE uses contributing replications and is NA for fewer than two.
+}
+\section{Fair Average recovery}{
+With a reference plan, the true expected original-scale score is the weighted
+mean of category expectations under the generating parameters and original
+ability values. The same plan is used for every person and candidate. Estimated
+scores come from \code{mfrmr::fair_average_table()}, conditional on each primary
+person estimate. EAP yields a plug-in score, not the posterior mean of a
+transformed score. This evaluates expected ratings, not future observed ratings.
+
+\code{FairRMSE} and \code{FairBias} require all planned persons to have finite
+Fair Average estimates after the common readiness and step-support checks.
+\code{PartialFairRMSE} evaluates only finite scores; \code{FairEvaluated}
+records their count. \code{FairStatus} distinguishes \code{all_scores},
+\code{partial_scores}, \code{no_finite_scores}, \code{not_attempted},
+\code{fit_error}, \code{inference_not_ready}, \code{missing_step_categories},
+and \code{fair_error}; \code{FairReason} retains scoring error messages.
+Fair scoring errors do not erase latent-scale results.
+
+The summary reports \code{FairReplicates}, \code{MeanFairRMSE},
+\code{FairMCSE}, and \code{MeanFairBias} for full-score replications, plus
+\code{PartialFairReplicates}, \code{MeanPartialFairRMSE}, and
+\code{PartialFairMCSE} for replications with any evaluated scores. These
+are means of replication statistics, not pooled person-level errors.
+\code{FairEvaluatedScores} counts evaluated person scores;
+\code{FairEvaluationRate} divides by all planned person scores.
+\code{FairCompleteRate} divides full-score replications by all planned
+replications, including unattempted designs. Availability is not precision
+attainment. \code{paired_fair_rmse} compares candidates against the first
+on jointly complete replications, retaining the matched count and MCSE.
+These fields are provided only when a reference plan is requested (the paired
+table is \code{NULL} otherwise or with one candidate).
+
+No Fair Average interval coverage is computed. With \code{keep_scores = TRUE},
+cut-score performance can be evaluated afterward using \code{summary(x, type = "decisions", cuts = ...)}. The common plan
+may cover only a subset of criteria or raters; the target then refers to that
+subset. Identical IDs denote identical generating parameters across designs;
+the result does not generalize to independently recruited panels. Fair Average
+RMSE can be small near score-scale endpoints despite substantial latent-scale
+error. Inspect both scales and availability before choosing a design.
+}
+\value{
+  An object of class \code{mfrmplanr_simulation}, a list containing \code{summary}, \code{paired_person_rmse},
+  \code{replicates}, \code{settings}, \code{comparison}, and
+  \code{specification}. The latter separates actual generation, estimation,
+  evaluation and assignment settings; use \code{summary(x, type = "specification")}
+  to inspect it. The summary
+  reports the planned and attempted counts, convergence, readiness, full
+  category use, and usable counts. \code{UsableLower} and \code{UsableUpper}
+  are exact 95\% binomial intervals for the usable proportion among attempts.
+  The summary also reports the mean of replication-level RMSEs and its
+  Monte Carlo standard error, plus the number contributing to rater RMSE.
+  \code{paired_person_rmse} gives each candidate's difference in mean
+  examinee RMSE from the first candidate on jointly usable replications, with
+  the matched count and standard error. It is \code{NULL} for one candidate.
+  Rates or means without a denominator and standard errors with fewer than
+  two contributing replications are \code{NA}.
+}
+\seealso{\code{\link{compare_rating_designs}},
+\code{\link{summary.mfrmplanr_simulation}}}
+\examples{
+if (requireNamespace("mfrmr", quietly = TRUE) &&
+    utils::packageVersion("mfrmr") >= "0.3.2") {
+  plan <- expand.grid(Person = paste0("e", 1:30), Rater = c("r1", "r2"),
+                      Criterion = c("Content", "Delivery"))
+  comparison <- compare_rating_designs(list(full = plan))
+  set.seed(13)
+  simulation <- simulate_rating_designs(
+    comparison, thresholds = c(-1, 0, 1),
+    rater_severity = c(r1 = -0.4, r2 = 0.4),
+    criterion_difficulty = c(Content = -0.2, Delivery = 0.2), nsim = 4
+  )
+  simulation$summary
+}
+}
+
+\section{Retained diagnostics}{
+With keep_diagnostics = TRUE, diagnostics$measures stores estimates, SEs,
+observed counts, Infit/Outfit MnSq and ZSTD for planned persons, raters and
+criteria. diagnostics$reliability stores model/real reliability and separation,
+real strata, calculation basis and valid-level counts. ReportedN preserves
+mfrmr's reported count; ModelValidLevels/RealValidLevels count finite estimates
+with finite positive corresponding SEs. PlannedLevels includes missing levels.
+Status = computed means extraction succeeded, not that every statistic is
+finite or that the model fits. InferenceReady and FitStatus remain separate.
+Unattempted or failed fits retain planned rows with NA values. Diagnostics may
+be available for fits that are not inference-ready; inspect both states before
+interpretation. No universal flag threshold is imposed. Retained values allow
+thresholds to be changed after simulation; missing values are not non-flags.
+Rater separation reliability measures distinguishable severity differences,
+not agreement. EAP and non-EAP reliability have different calculation bases.
+These tables describe diagnostics, not validated detection power. Memory grows
+with replications times planned person/rater/criterion levels.
+}

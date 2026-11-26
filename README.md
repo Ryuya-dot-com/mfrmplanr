@@ -1,24 +1,547 @@
 # mfrmplanr
 
-`mfrmplanr` is a planned R package for comparing rating assignments before
-collecting scores. When the numbers of examinees, raters, and rubric criteria
-are fixed, the planner will help compare ways of allocating each rater's
-limited scoring time.
+`mfrmplanr` compares ways of assigning examinees to raters before collecting
+scores. Give `compare_rating_designs()` a set of proposed assignments and a
+workload limit. For connected assignments, `simulate_rating_designs()` can
+compare expected examinee scoring error and the proportion of usable
+calibrations in an ordinal rating scale scenario.
 
-A comparison will start with candidate assignment tables, the scoring budget,
-and the comparisons or decisions the ratings must support. For example, two
-assignments with the same workload can place shared examinees differently
-across a fixed panel of raters. The planned workflow will check whether the
-assignments support the intended comparisons, then use simulated ordinal
-ratings to compare precision and the frequency of usable estimates under
-stated assumptions. Results will include the number of planned and usable
-replicates and Monte Carlo uncertainty.
+Assignment checks run in base R. Simulation uses `mfrmr` 0.3.2 or later for
+refitting; plots use `ggplot2`. Install these optional dependencies from CRAN:
 
-The selected assignment should also serve as the expected design when checking
-collected ratings with `mfrmr`. Simulation fits will reuse the public
-`mfrmr::mfrm_batch_fit()` interface where supported. `tidymfrm` handles the
-analysis workflow and reporting for collected ratings. The initial planning
-scope is a fixed rater panel with an ordinal rubric. `glmmplanr` addresses
-sample-size planning for binary participant-by-item designs.
+```r
+install.packages(c("mfrmr", "ggplot2"), repos = "https://cran.r-project.org")
+packageVersion("mfrmr")  # 0.3.2 or later
+```
 
-Development status is design only.
+If the current binary is not yet available for your platform, use
+`type = "source"` with an appropriate C++17 compiler toolchain. To install
+`mfrmplanr` from a downloaded source archive or a repository checkout, use:
+
+```sh
+R CMD INSTALL /path/to/mfrmplanr_0.1.0.tar.gz
+# Or, from a checkout:
+R CMD INSTALL /path/to/mfrmplanr
+```
+
+`glmmplanr` covers sample-size planning for binary participant-by-item designs.
+
+## Create an assignment from workload constraints
+
+```r
+library(mfrmplanr)
+criteria <- c("Content", "Organization", "Language")
+plan <- create_rating_design(120, 30, criteria,
+                             raters_per_examinee = 2,
+                             max_essays_per_rater = 8, budget = 720)
+comparison <- compare_rating_designs(list(planned = plan))
+summary(comparison)
+```
+
+This assigns every essay to two distinct raters, with all three criteria scored
+by each assigned rater: 240 essay assignments and 720 rating cells. All 30 raters
+receive eight essays and the examinee--rater graph is connected. With ten
+raters, the same requirement needs 24 essays per rater; a limit of 12 is rejected.
+`budget` counts rating cells, not monetary cost.
+
+The generator produces a deterministic, balanced feasible layout. It does not
+choose the statistically best layout or guarantee robustness to absent raters.
+It does not handle self-rating exclusions or scheduling restrictions. Use
+`simulate_rating_designs()` with the resulting comparison and explicit model
+parameters to evaluate scoring error and calibration readiness. The returned
+assignment is a plain data frame that can be exported with `write.csv()`.
+
+## Example planning question
+
+For 120 essays, compare recruiting 30 or 10 raters under two separate
+workload constraints. One assignment means one rater scores an essay on
+every rubric criterion. Counts below are before adding common benchmark
+essays or allowing for missing ratings.
+
+| Constraint | 30 raters | 10 raters |
+| --- | --- | --- |
+| Two raters per essay | 8 essays per rater | 24 essays per rater |
+| At most 12 essays per rater | Up to 3 raters per essay | Up to 1 rater per essay |
+
+The example below compares two 30-rater layouts with the same 240 essay
+assignments. In the cycle, raters share essays with the next rater. In fixed
+pairs, each pair rates its own group. It also checks the two 10-rater layouts
+above, using three rubric criteria and a limit of 12 essays per rater.
+
+```r
+library(mfrmplanr)
+
+essays <- sprintf("E%03d", 1:120)
+criteria <- c("Content", "Organization", "Language")
+assignment <- function(n, layout) {
+  first <- (seq_along(essays) - 1L) %% n + 1L
+  second <- switch(layout,
+    cycle = first %% n + 1L,
+    pairs = first + ifelse(first %% 2L == 1L, 1L, -1L),
+    single = integer(0)
+  )
+  pairs <- data.frame(Person = rep(essays, if (length(second)) 2L else 1L),
+                      Rater = sprintf("R%02d", c(first, second)))
+  merge(pairs, data.frame(Criterion = criteria), by = NULL)
+}
+
+comparison <- compare_rating_designs(list(
+  cycle_30 = assignment(30, "cycle"),
+  pairs_30 = assignment(30, "pairs"),
+  cycle_10 = assignment(10, "cycle"),
+  single_10 = assignment(10, "single")
+), budget = 720, max_essays_per_rater = 12)
+
+summary(comparison)
+comparison$audits$pairs_30$raters
+```
+
+`cycle_30` satisfies the limits and links all 30 raters. `pairs_30` has the
+same workload and 15 disconnected groups. `cycle_10` links the panel but
+requires 24 essays per rater. `single_10` fits the workload limit and leaves
+the ten raters in separate groups. The chosen table, such as
+`comparison$designs$cycle_30`, can be passed as `expected_design` to
+`mfrmr::mfrm_analysis()` to audit the collected ratings. Read the coverage
+table in `summary(analysis)$planned_coverage`.
+
+To compare scoring error under a four-category rubric, supply a fixed severity
+for every rater and a difficulty for every criterion. The effects below are
+hypothetical and should be varied or informed by related data for an actual
+planning decision.
+
+```r
+set.seed(40)
+simulation <- simulate_rating_designs(
+  comparison,
+  thresholds = c(-1, 0, 1),
+  rater_severity = setNames(rep(seq(-0.6, 0.6, length.out = 10), 3),
+                            sprintf("R%02d", 1:30)),
+  criterion_difficulty = c(Content = -0.25, Organization = 0, Language = 0.25),
+  nsim = 30L
+)
+simulation$summary
+simulation$paired_person_rmse
+```
+
+Use `batch_size` to limit fitted objects and realized missing-data tables retained together,
+and `threads` to parallelize independent replications. The full generated
+score matrix is still held in memory; batching does not make generation
+streaming. Complete replications reuse the planned design and connectivity audit.
+Changing batch size preserves the draws for a fixed seed.
+
+Inspect planned, attempted, and usable counts before comparing RMSE.
+Disconnected assignments appear as unattempted. The 10-rater cycle can be
+simulated for comparison even though it exceeds the specified workload.
+Accuracy summaries use purpose-specific denominators and include Monte Carlo
+standard errors. `Usable` and `PersonRMSE` still require every person to have a
+finite score. `PartialPersonRMSE` describes only finite person scores after the
+readiness and category-support checks, with `PersonsEvaluated` showing how many
+contribute. It is not a substitute for full-population accuracy. Rater RMSE can
+remain available when person scores are incomplete, provided all panel severity
+estimates pass the same checks and are finite. `PersonStatus` and `RaterStatus`
+explain the separate outcomes. `PersonEvaluationRate` includes all planned
+person scores in its denominator; it measures availability for evaluation, not
+precision attainment. Read these counts before comparing conditional errors.
+The example above assumes independent ratings given one ability per examinee,
+common thresholds, and a complete rubric per assignment. Optional partial
+rubrics and missingness are described below.
+
+## Related planning analyses
+
+For a calibrated pilot, use `mfrmr::compute_information(rating_plan = ...)`
+to compare conditional information and SEM around a specified ability
+range, using each examinee's assigned contexts. Report the distribution
+across examinees when their assignments differ. Category probability curves
+help specify pilot-based scenarios for category use and discrimination.
+Recruitment from a future rater population requires scenarios that vary the
+panel's severities. The current simulation conditions on the supplied panel.
+G-Study and D-Study give a parallel view of G and Phi on the observed score
+scale under the declared design and can be run with `mfrmr`.
+
+## Evidence for sample-size planning
+
+Sample size is a design question: specify whose precision matters, the number
+of distinct performances each rater scores, ratings per performance, and the
+overlap connecting rater groups. Counting criterion scores as independent
+performances can overstate the information available when ratings share a
+common impression or task effect.
+
+Relevant research addresses different parts of this question:
+
+- [Schroeders and Gnambs (2025), IRT sample-size planning](https://doi.org/10.1177/25152459251314798)
+  organizes simulation planning around the generating model, test design and
+  missingness, analysis model and target parameters, and Monte Carlo setup.
+  It provides a planning framework rather than a universal sample-size rule.
+- [DeMars, Shapovalov and Hathcoat (2025), rater assignments](https://www.jamntnu.net/issues_vol26-1_abstracts.html)
+  reports small precision differences between connected layouts, including
+  an advantage for repeated links with fewer partners in its double-scoring
+  study. More distinct rater-pair links need not imply smaller standard errors.
+  Graph robustness and parameter precision require separate evaluation.
+- [Wind, Jones and Grajeda (2023), sparse designs and G-theory/MFRM](https://doi.org/10.1177/01466216231182148)
+  finds that the approaches provide different information about rater effects.
+  Planning for dependable scores should not substitute for evaluating the
+  ability to identify problematic raters.
+- [Linacre (1994), calibration stability](https://rasch.org/rmt/rmt74m.htm)
+  relates Rasch calibration precision to sample size and targeting. These
+  approximate guidelines do not establish a minimum panel size for sparse
+  many-facet designs or models with estimated discrimination.
+- [Wind and Jones (2018), sparse assessment networks](https://doi.org/10.1177/0013164417703733)
+  studies linking-set size, fit and location. The authors report greater
+  sensitivity of rater estimates to reduced linking-set size than examinee
+  or task estimates. Connectivity alone is therefore not a precision target.
+- [Uto (2021), performance-test linking](https://doi.org/10.3758/s13428-020-01498-x)
+  varies common raters and tasks, sample sizes, distributions and missingness.
+  Its linking results concern connections between tests; common performances
+  within one test are a related but distinct planning problem.
+- [Uto and Ueno (2020), generalized many-facet models](https://doi.org/10.1007/s41237-020-00115-7)
+  evaluates recovery of task and rater discrimination as well as location
+  parameters. Section 7.2 uses Bayesian estimation and ten replications per
+  condition; it does not validate minimum sample sizes for JML or MML.
+- [Lee (2005), ESL speaking assessment](https://www.ets.org/Media/Research/pdf/RM-04-07.pdf)
+  uses univariate and multivariate G-theory to compare tasks and ratings per
+  response. Its equal-rating-budget comparisons favor additional tasks in
+  that setting, not a universal reduction in raters.
+
+For planning, distinguish ability scoring error, severity-contrast precision,
+discrimination recovery, and G/Phi under an explicit generalization universe.
+Discrimination recovery and integrated G/Phi simulation are outside the supported scope.
+Pilot estimates are uncertain: compare plausible parameter scenarios rather
+than treating one fitted panel as known. Specify acceptable precision before
+choosing a design and retain unsuccessful calibrations in the denominator.
+
+The simulator supports RSM and criterion-specific PCM with JML, MML, CML,
+and Jeffreys-penalized JML calibration. Use `method` to select calibration;
+`person_score` selects EAP or WLE for MML. CML uses WLE, while the joint
+methods retain their own scores. The effective score method is recorded.
+These scoring differences, especially EAP shrinkage, matter when comparing
+RMSE; a lower RMSE is not by itself evidence of a better calibration method.
+
+For MML planning, distinguish the generating distribution (`ability_mean`,
+`ability_sd`) from the fitted population. Set `mml_population = "estimate"`
+to estimate its mean and SD in each replication. The default
+`"fixed_standard_normal"` preserves the original calculation and is appropriate
+only when that fitted assumption is intended. Changing `ability_sd` does not
+change the fitted distribution automatically. Facet/step centering can also
+move the true mean away from zero on the fitted scale.
+
+Inspect `PopulationMode`, `TruthPopulationMean`, `TruthPopulationSD` and
+`FixedPopulationMatchesTruth` in the summary. The replication table additionally
+retains `PopulationMean` and `PopulationSD`. A false match flag describes a
+known simulation assumption mismatch; an estimated distribution can still
+be unstable or misspecified. Neither flag replaces convergence or readiness.
+
+For PCM, supply `model = "PCM"` and a named `thresholds` list, for example
+`list(Content = c(-1, 0, 1), Organization = c(-0.5, 0, 0.5),
+Language = c(-1.5, 0, 1.5))`. Every criterion must use the same number of
+categories. Support is checked separately for each criterion. Recovery
+compares ability truth on the fitted facet/step location scale, with the
+known adjustment recorded as `TruthLocationShift`. Failed fits remain in
+the attempted denominator. For reproducible method comparisons, reset the
+same seed and reuse exactly the same comparison and generating parameters.
+
+Panel effects remain fixed and ratings conditionally independent. Severity
+contrast intervals are supported as described
+below. Integrated G/D-Study simulation is not yet implemented; cited findings
+are not performance guarantees for this implementation.
+
+## Explicit capacity probes
+
+The script `scripts/stress-rating-designs.R` belongs to the GitHub source
+repository and is excluded from the package archive and routine package checks.
+Run it from a repository checkout, using an R library containing `mfrmr` 0.3.2
+or later and the current `mfrmplanr` installation:
+
+```sh
+Rscript scripts/stress-rating-designs.R large /path/to/results
+Rscript scripts/stress-rating-designs.R facets /path/to/results
+```
+
+The first probe uses 5,000 examinees, 800 raters and seven criterion levels,
+with two or four raters per examinee (70,000 or 140,000 rating cells).
+The second tests `mfrmr` directly with 10, 60 and 255 total facets, counting
+Person as one facet. It uses 512 examinees and 4,096 ratings; all other
+facets have two levels. These are separate capacity questions. The current
+planning API still compares Person/Rater/Criterion assignments.
+
+The script saves inputs, session details, elapsed time, warnings, errors and
+estimation results. Each condition is run once, so results establish neither
+coverage nor reliable performance across scenarios. The large designs have
+different workloads and are not an equal-budget comparison. FACETS lists
+255 facets as its maximum and 60 as tested in its
+[64-bit size-limit documentation](https://www.winsteps.com/facetman64/sizelimits.htm).
+These probes do not benchmark FACETS or establish a universal mfrmr limit.
+
+## Visualize sparse assignments
+
+```r
+plot(comparison, type = "assignment", design = "planned", order = "component")
+plot(comparison, type = "shared", design = "planned")
+plot(comparison, type = "workload", design = "planned")
+```
+
+Plots return editable ggplot objects and require optional `ggplot2`. Assignment
+markers distinguish complete and partial rubrics. Shared counts count each
+examinee once per rater pair, irrespective of criterion count. Off-diagonal
+blanks mean zero shared examinees; the diagonal is omitted. Workload bars count
+assigned examinees, with a dashed limit when specified. Notes are available as
+`attr(p, "mfrmplanr_notes")`. Input ordering preserves positions across designs
+and includes all candidate rater IDs; component ordering groups only the selected
+panel. Increase image size or suppress axis labels for large panels. Connectivity
+alone does not guarantee precision or robustness to missing ratings.
+
+## Connect scoring plans to Fair Average
+
+The actual assignment and the reference scoring plan serve different purposes.
+After collecting ratings, use the latter to put all persons under the same
+hypothetical conditions on the original rubric scale:
+
+```r
+ratings <- mfrmr::load_mfrmr_data("example_core")
+fit <- mfrmr::fit_mfrm(ratings, person = "Person",
+                      facets = c("Rater", "Criterion"), score = "Score")
+reference <- unique(ratings[c("Rater", "Criterion")])
+reference$Weight <- 1
+fair <- mfrmr::fair_average_table(fit, reference_plan = reference, fair_se = TRUE)
+fair$reference_scores
+confint(fair)
+```
+
+Compare assignments using the same reference cells and weights. Every reference
+level must be known to both fitted models. For 30-rater versus 10-rater panels,
+their respective full panels are not a common reference: shared calibrated
+raters or a separate common calibration are needed. A new neutral rater is not
+automatically supported. Calibration origins and constraints must also match
+the intended comparison.
+
+These intervals hold calibration parameters and reference weights fixed, and
+do not capture all uncertainty from a new calibration sample. EAP scores are
+plug-in transformations, not posterior means of transformed scores.
+
+For planning, pass a common reference to the simulator:
+
+```r
+plan <- create_rating_design(40, 4, c("A", "B", "C"))
+comparison <- compare_rating_designs(list(planned = plan))
+reference <- expand.grid(Rater = paste0("r", 1:4), Criterion = c("A", "B", "C"))
+set.seed(42)
+simulation <- simulate_rating_designs(
+  comparison, thresholds = c(-1, 0, 1),
+  rater_severity = c(r1 = -.6, r2 = -.2, r3 = .2, r4 = .6),
+  criterion_difficulty = c(A = -.3, B = 0, C = .3),
+  nsim = 3, mml_population = "estimate", reference_plan = reference,
+  rater_contrasts = list(r1_minus_r4 = c(r1 = 1, r4 = -1))
+)
+simulation$summary
+plot(simulation)                       # person RMSE by design
+plot(simulation, type = "availability") # provided scores / all planned scores
+```
+
+Three replications illustrate the API, not a basis for recommending a design.
+The true reference score is computed from the generating parameters, independently
+of fitted values. Full-person Fair Average RMSE and bias, partial-person RMSE,
+evaluated counts, and paired candidate differences are reported separately.
+The default plot shows person RMSE by assignment. Use a separate availability
+plot to inspect missing or unusable results. Precision bars represent
+approximately 95% Monte Carlo intervals; they are not individual-score
+confidence intervals. No design is selected without a user-defined objective.
+
+```r
+p <- plot(simulation, metric = "fair")
+ggplot2::ggsave("planning-precision.png", p, width = 6, height = 4, dpi = 150)
+```
+
+Use `type = "error"` for the compact RMSE plot or, with multiple candidates,
+`type = "difference"` for paired differences. Their bars show one Monte Carlo
+SE, not individual-score uncertainty. Negative paired differences indicate
+lower error than the first candidate. The common-plan expected score is not
+necessarily identical to FACETS Fair(M).
+Inspect the contributing counts and Monte Carlo standard errors in `summary`.
+This estimates error in an expected score, not future observed-score error.
+Fair Average interval coverage is not implemented; retained scores support
+cut-score error evaluation below. A small original-scale
+RMSE near the rubric endpoints does not imply small latent-scale error.
+
+### Reproducing a simulation comparison
+
+`simulation$conditions` records design sizes, calibration/scoring methods and
+the fixed-panel generating assumptions. `simulation$provenance` records the
+RNG states, draw-order version and R/package versions; save the complete result
+with `saveRDS()`. Candidate and row reordering, batch size and worker count
+preserve draws for the same initial RNG state and union of cells. In the
+sequential `seed = NULL` mode, adding cells or splitting replications does not
+have that guarantee.
+Replicate numbers identify pairs only within one simulation result. See
+`help("simulate_rating_designs")` for replay instructions and limits.
+
+For extendable or split simulations, supply an explicit `seed`. For example,
+use `nsim = 20, seed = 71, replicate_ids = 21:40` to compute replications
+21–40 from the same experiment. Earlier replications are not refitted.
+With unchanged Person/Rater/Criterion ID sets and generating parameters, adding
+candidates or rating cells preserves the original candidate's draws. Save
+`randomization` together with `settings`; equal seeds and replication numbers
+alone do not establish that different runs can be compared as paired data.
+The `seed = NULL` restrictions above apply to the original sequential mode.
+
+### Reading performance by evaluation target
+
+```r
+summary(simulation)                         # existing overview
+summary(simulation, type = "targets")       # RMSE and its actual denominators
+summary(simulation, type = "conditions")    # design sizes and fitting methods
+summary(simulation, type = "specification") # generation, estimation and targets
+```
+
+The target table separates all-person recovery, available-person recovery,
+rater-panel recovery and, when requested, Fair Average. `AvailableEstimates`
+includes eligible scores in partially scored replications;
+`ContributingEstimates` counts only scores in replications included in that
+row's mean RMSE. Thus low error among a selected subset does not imply that
+all planned examinees can be scored. MCSE is computed across replications.
+
+Specifications preserve actual parameter values and assignments. Design and
+replication labels are local to an object; equal labels in two saved files do
+not prove equal conditions. Compare specifications and randomization metadata
+before interpreting a cross-run comparison.
+
+### Currently supported simulation combinations
+
+| Generating and fitted model | Calibration | Person scoring | Population calibration |
+| --- | --- | --- | --- |
+| RSM or PCM | MML | EAP (auto), WLE | Fixed standard normal or estimated normal mean/SD |
+| RSM or PCM | JML | Joint estimates (auto only) | Not applicable |
+| RSM or PCM | JML_jeffreys | Penalized joint estimates (auto only) | Not applicable |
+| RSM or PCM | CML | WLE (auto or WLE) | Not applicable |
+
+Generation uses normal abilities with specified mean/SD, fixed rater/criterion
+parameters and conditionally independent ordinal ratings. PCM supports one
+step vector per criterion with the same number of categories. Currently the
+same response model generates and fits the data; the MML population assumption
+may differ from the generating population. Connected, complete-rubric plans
+are the default. Use `allow_partial = TRUE` for partial rubrics; known rater
+anchors can support disconnected plans. Missing declared step categories block recovery evaluation,
+even when the engine reports readiness.
+
+Common-reference Fair Average point recovery is optional. Fair Average interval coverage and random panel recruitment are not yet provided by this planner. Support in the
+underlying `mfrmr` engine does not imply support in the simulation wrapper.
+
+### Evaluating rater severity intervals
+
+Supply `rater_contrasts = list(a_minus_b = c(a = 1, b = -1))` to
+`simulate_rating_designs()` to evaluate a prespecified severity difference.
+Each named rater must occur in every candidate. Use
+`summary(simulation, type = "contrasts")` for interval availability,
+coverage among provided intervals, and provided-and-covered rates among all
+planned replications. `simulation$contrast_intervals` retains individual
+results and non-provision reasons. Normal Wald intervals use the full model
+covariance, including covariance between raters. They are marginal intervals;
+small simulations verify functionality, not nominal coverage guarantees.
+
+### Change cut scores without refitting
+
+Set `keep_scores = TRUE` when simulating, then compare any desired thresholds:
+
+```r
+summary(simulation, type = "decisions", cuts = c(-0.5, 0, 0.5))
+summary(simulation, type = "decisions", cuts = c(2, 2.5), scale = "fair")
+```
+
+The Fair Average example requires a common reference plan. Person cuts use the
+generating logit origin across candidates. `inclusive = TRUE` includes ties;
+`FALSE` excludes them. Numerical ties use `8 * .Machine$double.eps` times the
+maximum of one and the absolute score/cut; `tolerance = 0` requests exact
+comparisons. This numerical tolerance is not an operational pass margin.
+Unavailable scores remain unclassified. Inspect evaluation rates alongside
+accuracy and false-positive/false-negative rates. Saving scores is optional
+because its memory cost grows with persons, replications and candidate designs.
+
+### Inspect ability bands and borderline decisions
+
+```r
+# Fixed bands of true generating ability
+summary(simulation, type = "decisions", cuts = 0,
+        stratify = "truth", breaks = c(-1, 0, 1))
+
+# Bands of true ability minus each cut
+summary(simulation, type = "decisions", cuts = c(0, 0.5),
+        stratify = "distance", breaks = c(-0.25, 0.25))
+```
+
+The latter isolates the interval [-0.25, 0.25) around each cut, with both tails
+retained. These are user-chosen bands, not recommended decision margins.
+Membership uses truth, not estimates; missing estimates remain in their
+planned band. Boundaries use the documented numerical tie rule and ties enter
+the upper band. Empty bands and unknown truth remain explicit. Inspect
+`ReplicatesWithEvaluated` alongside MCSE, especially for sparse tail bands.
+As with other post-hoc cuts, this requires `keep_scores = TRUE`.
+
+### Recovery targets and missingness
+
+- `summary(simulation, type = "precision", targets = c(0.25, 0.5),
+  metric = "person_error")` compares absolute error tolerances; `fair_error`
+  and `contrast_width` use rating units and total contrast-interval width.
+  Availability and conditional attainment have separate denominators.
+- `cell_missing = 0.2` and `rater_dropout = 0.1` apply independent loss after
+  rating generation. Both require an explicit seed. Planned denominators remain
+  fixed; realized cell/person/rater counts are retained per replication.
+- `allow_partial = TRUE` enables incomplete planned rubrics.
+- `rater_anchors` fixes every rater to known true severity in RSM/PCM, including
+  otherwise disconnected plans. This does not model calibration uncertainty.
+Version 0.1.0 supports RSM and PCM; GMFRM simulation is not available.
+
+These options extend simulation scope, not evidence for a universally optimal
+assignment or minimum sample size. Compare candidates under explicit equal-cost
+or increasing-cost designs, and retain failures in availability summaries.
+
+### Retain reliability and fit diagnostics
+
+Set `keep_diagnostics = TRUE` in `simulate_rating_designs()` to retain
+`simulation$diagnostics$reliability` and `simulation$diagnostics$measures`.
+The first contains Model/Real reliability and separation, Real strata and
+valid-level counts. The second contains person/rater/criterion estimates,
+SEs, observation counts, Infit/Outfit MnSq and ZSTD. Thresholds can be applied
+to these stored values later without refitting. Missing values remain missing;
+`Status = "computed"` is not a model-fit or numerical-readiness endorsement.
+
+Inspect `InferenceReady`, `FitStatus` and finite-value counts separately.
+Rater separation reliability describes severity differences, not agreement.
+EAP reliability uses a different variance decomposition from non-EAP scoring.
+Fit thresholds are not automatically calibrated tests: use matched null and
+contamination simulations to assess false flags and detection for the intended
+scoring method and assignment. A modeled severity difference alone is not misfit.
+
+### Compare precision, workload and availability
+
+```r
+# One target per plot; budget series must have distinct planned rating counts.
+plot(simulation, metric = "person", x_axis = "rating_cells", target = 0.5)
+plot(simulation, metric = "fair", x_axis = "rating_cells")
+
+# Equal-workload assignments: retain design names on the horizontal axis.
+plot(simulation, metric = "contrast_width", x_axis = "design")
+plot(simulation, type = "availability", metric = "fair")
+
+# Include eligible partial-score runs, for example with extreme scores in JML.
+plot(simulation, metric = "person_available")
+plot(simulation, metric = "fair_available")
+```
+
+The 0.5-logit line is an illustrative user choice, not a recommended standard.
+Precision bars describe Monte Carlo uncertainty (approximately 95%), not
+person confidence intervals. Nonnegative error/width bars stop at zero.
+Read availability alongside conditional error. The available-person metrics
+average each replication's RMSE over its eligible subset; changing membership
+means they cannot establish full-population accuracy. The default person/fair
+metrics continue to require complete score sets.
+Only simulated candidate points are drawn. `p$data` preserves counts and
+`attr(p, "mfrmplanr_notes")` gives interpretation notes. The default `plot()`
+shows person precision; use `type = "overview"` to request a report table.
+The overview reports person RMSE when no Fair Average reference plan is stored.
+Overview/error/difference reject `metric`, `x_axis`, `target` and `contrast`.
+Additional `summary()` arguments require the appropriate `type = "decisions"`
+or `type = "precision"`; accidentally omitted types are errors.
+Ratio MCSE is unavailable when fewer than two replications have a positive
+denominator for that particular rate, even if many other replications were planned.
+Retained score status `not_observed` and rater status `unobserved_raters`
+distinguish missing observations from nonfinite estimates.
+Diagnostic thresholds and confidence-interval
+coverage still require validation for the intended method and design.

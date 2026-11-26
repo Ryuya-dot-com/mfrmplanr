@@ -1,0 +1,159 @@
+\name{summary.mfrmplanr_simulation}
+\alias{summary.mfrmplanr_simulation}
+\alias{print.mfrmplanr_simulation}
+\title{Extract Simulation Conditions and Target-Specific Performance}
+\description{Separates all-person, available-person, rater-panel and optional
+Fair Average evaluation, with explicit denominators.}
+\usage{
+\method{summary}{mfrmplanr_simulation}(object,
+    type = c("overview", "targets", "conditions", "specification",
+             "contrasts", "decisions", "precision"), ...)
+\method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
+}
+\arguments{
+\item{object, x}{A result from \code{simulate_rating_designs()}.}
+\item{type}{Overview returns the existing wide summary; targets returns one
+row per design and evaluation target; conditions returns design conditions;
+specification returns the structured generation, estimation, evaluation and
+assignment settings. Contrasts summarizes optional severity interval performance;
+decisions summarizes cut decisions, precision summarizes user-specified precision
+goals.}
+\item{...}{Additional arguments. Passed to data-frame printing by print;
+for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
+For precision: targets, metric and tolerance, described below.
+Other summary modes reject additional arguments.}
+\item{row.names}{Whether print displays row names.}
+}
+\details{
+\code{person_all} requires every planned person to have a usable score;
+\code{person_available} evaluates the finite subset after the same readiness
+and category-support gates. \code{rater_panel} requires all panel raters and
+uses severity errors centered within that panel. \code{fair_all} and
+\code{fair_available} apply corresponding policies to common-reference
+expected ratings. The available-person targets may change membership across
+replications and must not be treated as full-population performance.
+
+\code{PlannedReplicates} includes failures and unattempted replications;
+\code{AttemptedReplicates} counts fitting attempts. \code{EvaluatedReplicates}
+counts finite target RMSEs. \code{PlannedEstimates} sums planned persons or
+raters over all replications. \code{AvailableEstimates} counts estimates
+eligible for recovery evaluation, including estimates from partially evaluated
+replications. \code{ContributingEstimates} counts only those in replications
+contributing to this row's RMSE. For example, a partially scored replication
+adds available estimates to both person rows, but contributes only to
+\code{person_available}. Availability is not a precision target.
+
+\code{MeanRMSE} is the mean of replication RMSEs, not pooled individual squared
+errors. \code{MCSE} uses independent contributing replications, not individuals;
+it is NA for fewer than two replications. Both are NA without contributing
+replications. Scale is logit for latent scores/severity and rating for Fair
+Average. No confidence-interval coverage or cut-score accuracy is inferred.
+
+Each returned object's keys are local: Design identifies assignments and
+Design plus Replicate identifies a replication. Target adds the evaluation
+policy. Identical labels across separate objects do not establish equal
+conditions or paired draws. Compare the actual specification, randomization
+metadata and software versions. Specification deliberately excludes seed,
+replication selection and execution batching: equal specifications alone do
+not establish pairing. Same generating conditions do not imply the same
+fitted location origin when candidate rater panels differ.
+
+Older results can expose the overview and target summary when their stored
+columns suffice. Missing structured conditions/specification or denominator
+columns cause an explicit error rather than reconstructing unrecorded facts.
+}
+\section{Changing decision thresholds}{
+Run simulation with \code{keep_scores = TRUE}, then use
+\code{summary(x, type = "decisions", cuts = c(0, 0.5), scale = "person")}.
+Cuts can be any distinct finite numeric values and can be changed after
+saving/reloading without refitting. Scale is person (generating ability logits,
+with the candidate's fitted origin shift undone) or fair (common-reference
+expected rating). Fair requires a reference plan during simulation. Observed
+future ratings and posterior probabilities of passing are not evaluated.
+
+Use \code{inclusive = TRUE} (default) to count ties as passing; FALSE counts
+ties as failing. A value x ties a cut c if
+\eqn{|x-c| \leq tolerance\,\max(1,|x|,|c|)}.
+The default tolerance is \code{8 * .Machine$double.eps}; zero gives exact
+floating-point comparisons. The same rule applies independently to truth and
+estimates. This handles differences such as 0.1+0.2 versus 0.3 without rounding
+all scores. Tolerance is a numerical tie rule, not a measurement error band,
+optimization tolerance or substantive relaxation of the pass standard.
+TruthTies and EstimateTies expose affected counts. Missing/nonfinite or
+ineligible scores are unclassified, never silently treated as failures.
+
+\code{by_replicate = TRUE} returns confusion counts per design/replication/cut.
+Otherwise counts are pooled across replications: Accuracy uses evaluated pairs,
+FalsePositiveRate uses evaluated true negatives (FP+TN), FalseNegativeRate uses
+evaluated true positives (FN+TP). EvaluationRate uses all planned scores;
+EvaluatedAndCorrectRate counts correct evaluated classifications over all
+planned scores, retaining non-evaluation in the denominator. Rates with zero
+denominators are NA. These describe classification against generated truth,
+not a recommended operational cut. MCSE uses a replication-level delta method
+for each ratio, preserving dependence among persons. MCSE is NA when fewer
+than two independent replications have a positive denominator for that ratio.
+Zero-denominator replications remain in the delta-method calculation when
+MCSE is estimable. Empirical zero MCSE does not establish certainty.
+The full returned tables retain cuts, scale, inclusion policy and tolerance.
+}
+\section{Ability bands and distance from a cut}{
+For decisions, \code{stratify = "truth"} groups by the true score on the selected
+scale, while \code{stratify = "distance"} groups by true score minus the cut.
+The default \code{stratify = "none"} gives the whole-population summary.
+Supply strictly increasing finite interior \code{breaks}, for example
+\code{c(-0.25, 0.25)} with distance to inspect the neighborhood of a cut.
+Tails extending to negative and positive infinity are added automatically.
+Breaks are not estimated or recommended by the package.
+
+Groups use true values, never estimated scores. Each finite value belongs to
+one left-closed, right-open interval; ties to an interior boundary use the same
+numerical tolerance as cut comparisons and enter the upper band. Thus the
+central interval in this example is [-0.25, 0.25), subject to that numerical
+tie rule. \code{inclusive} changes pass/fail ties, not band membership.
+Bounds in the result are on the true-score scale for truth stratification and
+on the true-minus-cut scale for distance stratification. Changing the cut can
+change distance strata even when the underlying data stay the same.
+
+Every band is retained in every replication, including empty bands.
+Unclassifiable nonfinite truth is retained as \code{unknown_truth}, with NA
+bounds. A missing estimate does not remove a person from the true-score band.
+Counts partition the unstratified counts for the same design and cut, but rates
+must be recomputed from counts rather than added or averaged across bands.
+Empty bands have zero counts and NA rates. \code{Replicates} counts all planned
+replications; \code{ReplicatesWithPlanned} and \code{ReplicatesWithEvaluated}
+show how many contain planned or evaluated scores in the band. MCSE uses the
+same replication-level ratio calculation, including empty replications;
+precision is uncertain when few replications contribute.
+}
+\section{User-defined recovery targets}{
+Use summary(x, type = "precision", targets = c(0.25, 0.5),
+metric = "person_error") for absolute error targets on the generating logit
+scale; metric = "fair_error" uses common-reference rating units. Both require
+keep_scores. Metric "contrast_width" evaluates total severity-contrast interval
+width and requires requested rater contrasts. Targets must be nonnegative;
+attainment includes equality using the numeric tolerance rule (default
+8 times machine epsilon). ConditionalRate divides attained by available;
+AvailableAndMetRate divides by all planned scores/intervals, retaining failures.
+MCSEs use replication-level ratios. An error tolerance is not an estimated SE,
+interval coverage or an automatically recommended clinical/educational standard.
+No universal target is supplied.
+}
+\value{Summary returns a data frame, except specification returns a list.
+Print returns the original object invisibly. No model is refitted.}
+\seealso{\code{\link{simulate_rating_designs}}}
+\examples{
+if (requireNamespace("mfrmr", quietly = TRUE) &&
+    utils::packageVersion("mfrmr") >= "0.3.2") {
+  design <- create_rating_design(24, 3, c("A", "B"))
+  sim <- simulate_rating_designs(
+    compare_rating_designs(list(planned = design)),
+    thresholds = c(-1, 0, 1),
+    rater_severity = c(r1 = -0.3, r2 = 0, r3 = 0.3),
+    criterion_difficulty = c(A = -0.2, B = 0.2),
+    nsim = 2, seed = 89, keep_scores = TRUE)
+  summary(sim, type = "targets")  # Read the evaluation denominators first.
+  summary(sim, type = "decisions", cuts = 0)
+  summary(sim, type = "precision", targets = 0.5)
+  # Two replications demonstrate the API, not adequate planning precision.
+}
+}
