@@ -24,6 +24,14 @@ if (requireNamespace('ggplot2',quietly=TRUE)) {
  p <- plot(x,type='error')
  stopifnot(p$data$Lower[1]==.17,p$data$Upper[1]==.23,
    p$data$Label[2]=='Not evaluated: disconnected',grepl('1\u20134',p$labels$x))
+ # Anchored disconnected plan excluded by incomplete rubric displays incomplete rubric reason
+ no_part <- rbind(transform(no, Criterion = 'A'), transform(no[-1L, ], Criterion = 'B'))
+ two_ab <- rbind(transform(d, Criterion = 'A'), transform(d, Criterion = 'B'))
+ x_anc <- x
+ x_anc$comparison <- compare_rating_designs(list(two = two_ab, none = no_part))
+ x_anc$settings$rater_anchors <- c(r1 = 0, r2 = 0)
+ p_anc <- plot(x_anc, type = 'error')
+ stopifnot(p_anc$data$Label[2] == 'Not evaluated: incomplete rubric')
  # Attempted but unsuccessful fits are distinct from skipped designs.
  x$summary$Attempted[2]<-20
  p<-plot(x,type='error');stopifnot(p$data$Label[2]=='No complete-score runs')

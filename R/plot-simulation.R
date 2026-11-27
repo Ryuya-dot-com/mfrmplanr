@@ -22,9 +22,11 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
     n <- range(x$comparison$audits[[id]]$examinees$Raters)
     paste0(id, "\n", if (diff(n)) paste(n, collapse = "\u2013") else n[1L], if (all(n == 1)) " rater / examinee" else " raters / examinee")
   }, character(1))
-  unavailable <- ifelse(info$Components != 1L, "Not evaluated: disconnected",
-                        ifelse(info$IncompleteAssignments != 0L,
-                               "Not evaluated: incomplete rubric", "Not evaluated"))
+  disconn <- info$Components != 1L & is.null(x$settings$rater_anchors)
+  incomp <- !isTRUE(x$settings$allow_partial) & info$IncompleteAssignments != 0L
+  unavailable <- ifelse(disconn & incomp, "Not evaluated: disconnected, incomplete rubric",
+                        ifelse(disconn, "Not evaluated: disconnected",
+                               ifelse(incomp, "Not evaluated: incomplete rubric", "Not evaluated")))
   fair <- !is.null(x$settings$reference_plan)
   notes <- c("Availability is not precision attainment. Counts include every planned replication.",
              "Rating cells measure scoring workload, not monetary cost or time.")

@@ -27,4 +27,6 @@
   view. Unobserved planned levels are distinguished from nonfinite estimates.
 * Balanced assignment construction joins disconnected components in one pass.
   Complete simulations reuse the design audit, and realized missing-data
-  tables are constructed within each fitting batch.
+  tables are constructed within each fitting batch. Exclusion statuses and
+  plot labels distinguish `incomplete_rubric` when `rater_anchors` links an
+  otherwise disconnected design, and report both causes when both apply.

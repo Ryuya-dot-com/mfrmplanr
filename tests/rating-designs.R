@@ -60,6 +60,20 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
             isTRUE(all.equal(sim$paired_person_rmse$MeanDifference[1L], 0,
                              tolerance = 1e-12)))
 
+  # Anchored disconnected plans with incomplete rubric assignments report incomplete_rubric
+  disc_incomp <- compare_rating_designs(list(split_partial = alone[-1L, ], split_ok = alone))
+  sim_anc <- simulate_rating_designs(disc_incomp, c(-1, 0, 1),
+                                     c(r1 = -0.4, r2 = 0.4),
+                                     c(Content = -0.2, Delivery = 0.2),
+                                     rater_anchors = c(r1 = -0.4, r2 = 0.4), nsim = 2)
+  stopifnot(identical(sim_anc$summary$Attempted, c(0L, 2L)),
+            all(sim_anc$replicates$Status[sim_anc$replicates$Design == "split_partial"] == "incomplete_rubric"))
+  sim_both <- simulate_rating_designs(disc_incomp, c(-1, 0, 1),
+                                      c(r1 = -0.4, r2 = 0.4),
+                                      c(Content = -0.2, Delivery = 0.2), nsim = 2)
+  stopifnot(all(sim_both$replicates$Status[sim_both$replicates$Design == "split_partial"] ==
+                "disconnected_and_incomplete_rubric"))
+
   set.seed(13)
   chunked <- simulate_rating_designs(designs, c(-1, 0, 1),
                                      c(r1 = -0.4, r2 = 0.4),

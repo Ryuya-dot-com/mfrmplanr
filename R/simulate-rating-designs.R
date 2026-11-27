@@ -113,8 +113,12 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       !is.finite(interval_level) || interval_level <= 0 || interval_level >= 1)
     stop("`interval_level` must be a finite number strictly between zero and one.", call. = FALSE)
   overview <- comparison$overview
-  eligible <- (overview$Components == 1L | !is.null(rater_anchors)) & (allow_partial | overview$IncompleteAssignments == 0L)
-  excluded <- ifelse(overview$Components != 1L, "disconnected", "incomplete_rubric")
+  disconn <- overview$Components != 1L & is.null(rater_anchors)
+  incomp <- !allow_partial & overview$IncompleteAssignments != 0L
+  eligible <- !disconn & !incomp
+  excluded <- ifelse(disconn & incomp, "disconnected_and_incomplete_rubric",
+                     ifelse(disconn, "disconnected",
+                            ifelse(incomp, "incomplete_rubric", "not_attempted")))
   combined <- do.call(rbind, unname(designs))
   people <- sort(unique(combined$Person), method = "radix")
   check_effects(rater_severity, unique(combined$Rater), "rater_severity")
