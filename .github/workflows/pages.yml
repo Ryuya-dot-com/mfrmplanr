@@ -68,16 +68,18 @@ jobs:
           status_inst <- system2(
             file.path(R.home("bin"), "R"),
             c("CMD", "INSTALL", "--no-byte-compile", "--no-test-load",
-              paste0("-l=", wasm_stage), ".")
+              "-l", wasm_stage, ".")
           )
-          if (status_inst != 0L) stop("Failed to stage pure-R mfrmplanr package.")
+          if (status_inst != 0L || !dir.exists(file.path(wasm_stage, "mfrmplanr"))) {
+            stop("Failed to stage pure-R mfrmplanr package.")
+          }
 
           ver_mp <- as.character(utils::packageVersion("mfrmplanr"))
           tgz_name <- sprintf("mfrmplanr_%s.tgz", ver_mp)
           pkg_root <- file.path("_site", "app", "shinylive", "webr", "packages")
           mp_dir <- file.path(pkg_root, "mfrmplanr")
           dir.create(mp_dir, recursive = TRUE, showWarnings = FALSE)
-          mp_tgz <- normalizePath(file.path(mp_dir, tgz_name), mustWork = FALSE)
+          mp_tgz <- file.path(normalizePath(mp_dir, mustWork = TRUE), tgz_name)
 
           old_wd <- setwd(wasm_stage)
           utils::tar(mp_tgz, files = "mfrmplanr", compression = "gzip")
