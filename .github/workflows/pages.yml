@@ -1,0 +1,171 @@
+name: pkgdown-and-shinylive-pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      GITHUB_PAT: ${{ secrets.GITHUB_TOKEN }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Pandoc
+        uses: r-lib/actions/setup-pandoc@v2
+
+      - name: Setup R (4.6 release)
+        uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: "release"
+          use-public-rspm: true
+
+      - name: Install system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libcurl4-openssl-dev libssl-dev libxml2-dev libicu-dev \
+            libfontconfig1-dev libharfbuzz-dev libfribidi-dev \
+            libfreetype6-dev libpng-dev libtiff5-dev libjpeg-dev
+
+      - name: Install R dependencies (CRAN + R-universe mfrmr)
+        shell: Rscript {0}
+        run: |
+          install.packages(
+            c("pkgdown", "shinylive", "shiny", "ggplot2", "plotly",
+              "knitr", "kableExtra", "bslib", "lpSolve", "RSpectra"),
+            Ncpus = 2L
+          )
+          # Install mfrmr directly from R-universe so shinylive resolves its emscripten Wasm binary
+          utils::install.packages(
+            "mfrmr",
+            repos = c("https://ryuya-dot-com.r-universe.dev", getOption("repos"))
+          )
+          # Install mfrmplanr locally
+          install.packages(".", repos = NULL, type = "source")
+
+      - name: Build pkgdown documentation site and standalone /app/ Shinylive bundle
+        shell: Rscript {0}
+        run: |
+          # 1. Build pkgdown site into _site/
+          pkgdown::build_site_github_pages(new_process = FALSE, install = FALSE)
+
+          # 2. Build platform-independent pure-R Wasm binary (.tgz) for mfrmplanr
+          wasm_stage <- tempfile("wasm_lib_")
+          dir.create(wasm_stage, recursive = TRUE)
+          status_inst <- system2(
+            file.path(R.home("bin"), "R"),
+            c("CMD", "INSTALL", "--no-byte-compile", "--no-test-load",
+              paste0("-l=", wasm_stage), ".")
+          )
+          if (status_inst != 0L) stop("Failed to stage pure-R mfrmplanr package.")
+
+          ver_mp <- as.character(utils::packageVersion("mfrmplanr"))
+          tgz_name <- sprintf("mfrmplanr_%s.tgz", ver_mp)
+          pkg_root <- file.path("_site", "app", "shinylive", "webr", "packages")
+          mp_dir <- file.path(pkg_root, "mfrmplanr")
+          dir.create(mp_dir, recursive = TRUE, showWarnings = FALSE)
+          mp_tgz <- normalizePath(file.path(mp_dir, tgz_name), mustWork = FALSE)
+
+          old_wd <- setwd(wasm_stage)
+          utils::tar(mp_tgz, files = "mfrmplanr", compression = "gzip")
+          setwd(old_wd)
+
+          # Pre-seed metadata.rds so shinylive::export preserves local mfrmplanr Wasm tarball
+          seed_meta <- list(
+            mfrmplanr = list(
+              name = "mfrmplanr",
+              version = ver_mp,
+              ref = paste0("mfrmplanr@", ver_mp),
+              cached = TRUE,
+              assets = list(list(
+                filename = tgz_name,
+                url = "local",
+                version = ver_mp
+              )),
+              type = "package",
+              path = paste0("packages/mfrmplanr/", tgz_name)
+            )
+          )
+          saveRDS(seed_meta, file.path(pkg_root, "metadata.rds"))
+
+          # 3. Export standalone fullscreen Shinylive app to _site/app/
+          shinylive::export(
+            appdir = "inst/shiny/planner",
+            destdir = file.path("_site", "app"),
+            package_cache = TRUE,
+            quiet = FALSE,
+            max_filesize = "150M",
+            template_params = list(
+              title = "MFRM Sample-Size, Rating-Design & Bayesian-Network Planner"
+            )
+          )
+
+          # 4. Ensure mfrmr Wasm binary is present (fallback direct fetch matching shinylive's WEBR_R_VERSION)
+          mfrmr_dir <- file.path(pkg_root, "mfrmr")
+          if (!dir.exists(mfrmr_dir) || !length(list.files(mfrmr_dir, pattern = "\\.tgz$"))) {
+            dir.create(mfrmr_dir, recursive = TRUE, showWarnings = FALSE)
+            webr_ver <- tryCatch(getFromNamespace("WEBR_R_VERSION", "shinylive"), error = function(e) "4.6.0")
+            r_short <- sub("\\.[^.]+$", "", webr_ver)
+            contrib <- sprintf("https://ryuya-dot-com.r-universe.dev/bin/emscripten/contrib/%s", r_short)
+            avail <- utils::available.packages(contriburl = contrib)
+            if ("mfrmr" %in% rownames(avail)) {
+              v_m <- avail["mfrmr", "Version"]
+              fn_m <- sprintf("mfrmr_%s.tgz", v_m)
+              utils::download.file(
+                paste0(contrib, "/", fn_m),
+                file.path(mfrmr_dir, fn_m),
+                mode = "wb"
+              )
+              meta_all <- readRDS(file.path(pkg_root, "metadata.rds"))
+              meta_all$mfrmr <- list(
+                name = "mfrmr",
+                version = v_m,
+                ref = paste0("mfrmr@", v_m),
+                cached = TRUE,
+                assets = list(list(filename = fn_m, url = paste0(contrib, "/", fn_m), version = v_m)),
+                type = "package",
+                path = paste0("packages/mfrmr/", fn_m)
+              )
+              saveRDS(meta_all, file.path(pkg_root, "metadata.rds"))
+            }
+          }
+
+          file.create(file.path("_site", ".nojekyll"))
+
+          # 5. Strict verification before upload
+          stopifnot(
+            file.exists("_site/index.html"),
+            file.exists("_site/app/index.html"),
+            length(list.files(file.path(pkg_root, "mfrmplanr"), pattern = "\\.tgz$")) == 1L,
+            length(list.files(file.path(pkg_root, "mfrmr"), pattern = "\\.tgz$")) == 1L
+          )
+          cat("Verified both pkgdown root site and standalone /app/ Shinylive bundle!\n")
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

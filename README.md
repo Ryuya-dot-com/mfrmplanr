@@ -1,5 +1,8 @@
 # mfrmplanr
 
+- **Launch Standalone Web Planner (Browser / No R Install Needed):** <https://ryuya-dot-com.github.io/mfrmplanr/app/>
+- **Package Documentation & Function Reference:** <https://ryuya-dot-com.github.io/mfrmplanr/>
+
 `mfrmplanr` compares ways of assigning examinees to raters before collecting
 scores. Give `compare_rating_designs()` a set of proposed assignments and a
 workload limit. For connected assignments, `simulate_rating_designs()` can

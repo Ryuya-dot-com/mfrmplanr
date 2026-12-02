@@ -1,0 +1,56 @@
+url: https://ryuya-dot-com.github.io/mfrmplanr/
+destination: _site
+
+template:
+  bootstrap: 5
+  light-switch: true
+
+home:
+  title: mfrmplanr — MFRM Sample-Size & Rating-Design Planning
+  links:
+    - text: Launch Standalone Web Planner (Fullscreen)
+      href: https://ryuya-dot-com.github.io/mfrmplanr/app/
+
+navbar:
+  structure:
+    left: [reference, news, webapp]
+    right: [search, lightswitch, github]
+  components:
+    webapp:
+      text: "Launch Web App \u2197"
+      href: app/index.html
+      target: "_blank"
+    github:
+      icon: fab fa-github fa-lg
+      href: https://github.com/Ryuya-dot-com/mfrmplanr
+      aria-label: GitHub repository
+
+reference:
+  - title: Rating Assignment Construction & Audits
+    desc: Create balanced, spiral, shared-anchor, or multi-facet rating designs and audit algebraic connectivity before collecting scores.
+    contents:
+      - create_rating_design
+      - compare_rating_designs
+      - plot.mfrmplanr_designs
+
+  - title: Monte Carlo Simulation & Post-Hoc Evaluation
+    desc: Simulate ordinal ratings under RSM or PCM via mfrmr (>= 0.4.0) and evaluate precision, scale ratios, cut-score decisions, and rater contrasts.
+    contents:
+      - simulate_rating_designs
+      - summary.mfrmplanr_simulation
+      - plot.mfrmplanr_simulation
+
+  - title: mfrmr Theoretical & Diagnostic Plot Wrappers
+    desc: Delegate test information, conditional standard errors, category curves, Wright maps, pathway plots, and D-Study frontiers to mfrmr.
+    contents:
+      - plot_design_information
+
+  - title: Bayesian Network Scenarios & Operational Risk
+    desc: Model subskill DAG dependencies, rater halo effects, and discrete operational dropout/readiness cascades.
+    contents:
+      - bn_generating_model
+
+  - title: Interactive Shiny Planner & Parameter Builder
+    desc: Build simulation parameter bundles and launch the multi-facet sample-size, rating-design, and Bayesian-network planner locally.
+    contents:
+      - launch_planner

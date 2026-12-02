@@ -13,6 +13,7 @@ library(plotly)
 library(mfrmplanr)
 
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
+is_webr <- grepl("emscripten|wasm", paste(R.version$os, R.version$platform), ignore.case = TRUE)
 
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
@@ -43,6 +44,14 @@ ui <- fluidPage(
     .compact-row { display: flex; gap: 10px; align-items: flex-end; }
     .compact-row > div { flex: 1; }
     .action-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
+    #summaryKable table { width: 100%; border-collapse: collapse; font-size: 13.2px; margin-bottom: 10px; }
+    #summaryKable th, #summaryKable td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
+    #summaryKable thead th { border-bottom: 2px solid #cbd5e1; background: #f8fafc; }
+    #summaryKable tbody tr:hover { background-color: #f1f5f9; }
+    .top-header-bar { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; margin: 12px 0 14px 0; }
+    .top-header-bar h2 { margin: 0; font-size: 24px; }
+    .docs-link { font-size: 13px; font-weight: 600; color: #0072B2; text-decoration: none; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 5px; background: #ffffff; }
+    .docs-link:hover { background: #f1f5f9; text-decoration: none; }
     .help-tip {
       display: inline-block; position: relative; margin-left: 5px;
       width: 16px; height: 16px; line-height: 15px; text-align: center;
@@ -59,7 +68,17 @@ ui <- fluidPage(
     }
   "))),
 
-  titlePanel("MFRM Sample-Size, Rating-Design & Bayesian-Network Planner"),
+  div(
+    class = "top-header-bar",
+    tags$h2("MFRM Sample-Size, Rating-Design & Bayesian-Network Planner"),
+    tags$a(
+      href = "https://ryuya-dot-com.github.io/mfrmplanr/",
+      target = "_blank",
+      rel = "noopener",
+      class = "docs-link",
+      "mfrmplanr Docs & Reference \u2197"
+    )
+  ),
 
   sidebarLayout(
     sidebarPanel(
@@ -248,7 +267,7 @@ ui <- fluidPage(
           div(sliderInput(
             "reps",
             label_with_tip("Replications", "Use 15-25 for quick interactive exploration; increase to 50-100 to narrow Monte Carlo SE for final decisions."),
-            min = 3, max = 100, value = 20, step = 1
+            min = 3, max = 100, value = if (is_webr) 15 else 20, step = 1
           )),
           div(numericInput("seed", "Seed", value = 2026, min = 1, max = 999999, step = 1))
         ),
@@ -259,7 +278,7 @@ ui <- fluidPage(
         ),
         div(
           class = "compact-row",
-          div(sliderInput("threads", "C++ threads", min = 1, max = 8, value = 2, step = 1)),
+          div(sliderInput("threads", "C++ threads", min = 1, max = if (is_webr) 1 else 8, value = if (is_webr) 1 else 2, step = 1)),
           div(selectInput("palette", "Color palette", choices = c("okabe_ito", "viridis", "monochrome"), selected = "okabe_ito"))
         )
       ),
@@ -705,7 +724,7 @@ server <- function(input, output, session) {
         nsim = as.integer(input$reps %||% 20L),
         ability_sd = input$sd_person %||% 1.0,
         rating_min = pr$rating_min,
-        threads = as.integer(input$threads %||% 2L),
+        threads = if (is_webr) 1L else as.integer(input$threads %||% 2L),
         model = input$model %||% "RSM",
         method = input$methods,
         mml_population = input$mml_population %||% "estimate",

@@ -20,5 +20,6 @@ Imports: grDevices, graphics, grid, parallel, stats, utils
 Suggests: mfrmr (>= 0.4.0), ggplot2 (>= 3.5.0), shiny, plotly, knitr, kableExtra
 Enhances: bnlearn
 Remotes: Ryuya-dot-com/mfrmr
-URL: https://github.com/Ryuya-dot-com/mfrmplanr
+URL: https://ryuya-dot-com.github.io/mfrmplanr/,
+    https://github.com/Ryuya-dot-com/mfrmplanr
 BugReports: https://github.com/Ryuya-dot-com/mfrmplanr/issues
