@@ -258,18 +258,9 @@ exact_bn_inference <- function(bn_risk, evidence = list(), root_priors = list())
 }
 
 design_to_root_priors <- function(overview_row, workload_limit = 20, target_cells_per_rater = 24) {
-  # 1. WorkloadPressure soft/hard state from MaxEssaysPerRater vs workload_limit
-  ratio_w <- overview_row$MaxEssaysPerRater / workload_limit
-  p_work <- if (ratio_w <= 0.65) {
-    c(low = 0.85, moderate = 0.13, high = 0.02)
-  } else if (ratio_w <= 1.00) {
-    w_mod <- (ratio_w - 0.65) / 0.35
-    c(low = 0.60 * (1 - w_mod), moderate = 0.35 + 0.45 * w_mod, high = 0.05 + 0.15 * w_mod)
-  } else {
-    over <- min(1, (ratio_w - 1.0) / 0.5)
-    c(low = 0.01, moderate = 0.34 * (1 - over), high = 0.65 + 0.34 * over)
-  }
-  p_work <- p_work / sum(p_work)
+  states <- c("low", "moderate", "high")
+  load <- workload_state(overview_row$MaxEssaysPerRater, workload_limit)
+  p_work <- stats::setNames(as.numeric(states == load), states)
 
   # 2. LinkTopology from Components, FiedlerValue, and MinRatersPerEssay
   if (overview_row$Components > 1L) {
@@ -356,7 +347,11 @@ predict_design_risk <- function(comparison, bn_risk = bn_operational_risk(),
     p_ready <- unname(m$CalibrationReady["ready"])
     p_met <- unname(m$TargetPrecisionMet["met"])
 
-    driver <- if (ov$Components[i] > 1L) {
+    applicable <- !isTRUE(panel$rater_only) || !panel_is_fixed(comparison$designs[[ov$Design[i]]], panel$anchor_ids)
+    if (!applicable) p_met <- NA_real_
+    driver <- if (!applicable) {
+      "Rater target not applicable (all severities fixed)"
+    } else if (ov$Components[i] > 1L) {
       "Planned graph disconnected"
     } else if (p_disc >= p_miss_cat && p_disc > 0.10) {
       "Link fragility / rater dropout"
@@ -407,9 +402,23 @@ query_bn_risk <- function(bn_risk, evidence = list(), comparison = NULL, design 
     }
   }
 
+  if (!is.null(priors$WorkloadPressure) && length(evidence$WorkloadPressure) == 1L &&
+      !identical(as.character(evidence$WorkloadPressure), names(which.max(priors$WorkloadPressure)))) {
+    stop("This assignment fixes WorkloadPressure at ", names(which.max(priors$WorkloadPressure)), ".", call. = FALSE)
+  }
+  fixed <- if (is.null(comparison)) isTRUE(bn_risk$target_all_fixed) else
+    panel_is_fixed(comparison$designs[[design]], bn_risk$anchor_ids)
+  applicable <- !(isTRUE(bn_risk$rater_only) && fixed)
+  if (!applicable && !is.null(evidence$TargetPrecisionMet)) {
+    stop("Rater precision target is not applicable: all severities fixed.", call. = FALSE)
+  }
   prior_inf <- exact_bn_inference(bn_risk, evidence = list(), root_priors = priors)
   post_inf <- exact_bn_inference(bn_risk, evidence = evidence, root_priors = priors)
 
+  if (!applicable) {
+    prior_inf$marginals$TargetPrecisionMet[] <- post_inf$marginals$TargetPrecisionMet[] <- NA_real_
+    post_inf$mutual_information[] <- NA_real_
+  }
   rows <- do.call(rbind, lapply(names(bn_risk$nodes), function(nd) {
     st <- bn_risk$nodes[[nd]]$states
     p0 <- prior_inf$marginals[[nd]]
@@ -459,13 +468,18 @@ rating_queue <- function(cells, raters) {
   list(loads = loads, position = pos[index], rater = cell_rater)
 }
 
-bn_loss_probabilities <- function(bn_risk, queue, cell_missing, rater_dropout) {
+bn_loss_probabilities <- function(bn_risk, queue, cell_missing, rater_dropout, legacy_cell_loss = FALSE) {
   state <- workload_state(queue$loads, bn_risk$params$workload_limit)
   load <- queue$loads[queue$rater]
   position <- ifelse(load > 1L, queue$position / pmax(1, load - 1L), 0.5)
-  cell <- pmax(cell_missing, bn_risk$params$cell_loss_rates[state])[queue$rater]
+  fatigue <- bn_risk$params$cell_loss_rates[state][queue$rater]
+  cell <- if (legacy_cell_loss) {
+    pmin(.95, pmax(cell_missing, fatigue) * (0.5 + position))
+  } else {
+    cell_missing + (1 - cell_missing) * pmin(.95, fatigue * (0.5 + position))
+  }
   list(drop = pmax(rater_dropout, bn_risk$params$dropout_rates[state]),
-       cell = pmin(0.95, cell * (0.5 + position)))
+       cell = cell)
 }
 
 fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
@@ -479,17 +493,36 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   if (!inherits(bn_risk, "mfrmplanr_bn_risk")) {
     stop("`bn_risk` must come from bn_operational_risk().", call. = FALSE)
   }
+  if (missing(bn_risk) && !is.null(simulation$settings$bn_risk)) bn_risk <- simulation$settings$bn_risk
+  previous <- isTRUE(bn_risk$fitted) && bn_risk$n_observations > 0L
+  if (isTRUE(bn_risk$fitted) && !any(!is.na(simulation$replicates$ObservedRatingCells))) return(bn_risk)
+  if (previous) {
+    if (missing(prior_strength)) prior_strength <- bn_risk$prior_strength
+    if (prior_strength != bn_risk$prior_strength) stop("Keep prior_strength constant across batches.", call. = FALSE)
+    spec <- bn_risk$target_spec
+    if (!is.null(spec)) {
+      if (missing(target_person_rmse)) target_person_rmse <- spec$target_person_rmse
+      if (missing(min_person_r2)) min_person_r2 <- spec$min_person_r2
+      if (missing(max_rater_rmse)) max_rater_rmse <- spec$max_rater_rmse
+    }
+  }
   if (!is.numeric(prior_strength) || length(prior_strength) != 1L || !is.finite(prior_strength) || prior_strength <= 0) {
     stop("`prior_strength` must be a positive finite Dirichlet equivalent sample size.", call. = FALSE)
   }
-  for (nm in c("target_person_rmse", "min_person_r2", "max_rater_rmse")) {
-    v <- get(nm, inherits = FALSE)
+  target_spec <- list(target_person_rmse = target_person_rmse, min_person_r2 = min_person_r2,
+                      max_rater_rmse = max_rater_rmse)
+  for (nm in names(target_spec)) {
+    v <- target_spec[[nm]]
     if (!is.null(v) && (!is.numeric(v) || length(v) != 1L || !is.finite(v) || v < 0)) {
       stop("`", nm, "` must be NULL or a nonnegative finite scalar.", call. = FALSE)
     }
   }
-
-  if (missing(bn_risk) && !is.null(simulation$settings$bn_risk)) bn_risk <- simulation$settings$bn_risk
+  anchor_ids <- sort(as.character(names(simulation$settings$rater_anchors)), method = "radix")
+  if (previous && !is.null(bn_risk$target_spec) &&
+      (!identical(bn_risk$target_spec, target_spec) ||
+       (!is.null(max_rater_rmse) && !identical(bn_risk$anchor_ids, anchor_ids)))) {
+    stop("Sequential batches must use the same precision targets and fixed rater IDs.", call. = FALSE)
+  }
   reps <- simulation$replicates
   ov <- simulation$comparison$overview
   w_lim <- bn_risk$params$workload_limit
@@ -508,12 +541,26 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   # whose individual ratings were all missing.
   obs_cells <- reps$ObservedRatingCells
   observed <- !is.na(obs_cells)
+  batches <- bn_risk$replication_batches
+  seed <- simulation$settings$seed
+  if (!is.null(seed) && any(observed)) {
+    stream <- as.character(seed)
+    ids <- unique(reps$Replicate[observed])
+    if (any(ids %in% batches[[stream]])) {
+      stop("Overlapping replicate IDs for the same seed in sequential updates.", call. = FALSE)
+    }
+    batches[[stream]] <- c(batches[[stream]], ids)
+  }
   drop_st <- rep(NA_character_, nrow(reps))
   if ("DroppedRaters" %in% names(reps)) {
     drop_st <- ifelse(reps$DroppedRaters > 0, "present", "none")
   } else {
-    drop_st[which(reps$ObservedRaters == reps$RatersPlanned)] <- "none"
-    if (is.null(simulation$settings$bn_risk) && isTRUE(simulation$settings$cell_missing == 0)) {
+    generation <- simulation$settings$bn_risk$params
+    if (isTRUE(simulation$settings$rater_dropout == 0) &&
+        (is.null(generation) || (length(generation$dropout_rates) > 0L && all(generation$dropout_rates == 0)))) {
+      drop_st[observed] <- "none"
+    } else if (isTRUE(simulation$settings$cell_missing == 0) &&
+               (is.null(generation) || (length(generation$cell_loss_rates) > 0L && all(generation$cell_loss_rates == 0)))) {
       drop_st <- ifelse(reps$ObservedRaters < reps$RatersPlanned, "present", "none")
     }
   }
@@ -523,15 +570,18 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   step_st <- ifelse(reps$MissingStepCategories == 0L & obs_cells > 0L, "supported", "missing_category")
   ready_st <- ifelse(!observed, NA_character_,
                      ifelse(!is.na(reps$Usable) & reps$Usable, "ready", "not_ready"))
+  fixed <- vapply(simulation$comparison$designs, panel_is_fixed, logical(1), anchors = anchor_ids)
+  rater_only <- !is.null(max_rater_rmse) && is.null(min_person_r2)
   if (!is.null(min_person_r2) || !is.null(max_rater_rmse)) {
     r2_vec <- if ("PersonR2" %in% names(reps)) reps$PersonR2 else rep(NA_real_, nrow(reps))
     ok_r2 <- if (is.null(min_person_r2)) rep(TRUE, nrow(reps)) else (is.finite(r2_vec) & r2_vec >= min_person_r2)
     ok_rr <- if (is.null(max_rater_rmse)) {
       rep(TRUE, nrow(reps))
     } else {
-      (reps$RaterStatus == "fixed_calibration") | (is.finite(reps$RaterRMSE) & reps$RaterRMSE <= max_rater_rmse)
+      fixed[reps$Design] | (is.finite(reps$RaterRMSE) & reps$RaterRMSE <= max_rater_rmse)
     }
     met_st <- ifelse(ready_st == "ready" & ok_r2 & ok_rr, "met", "shortfall")
+    if (rater_only) met_st[fixed[reps$Design]] <- NA_character_
   } else {
     met_st <- ifelse(ready_st == "ready" & is.finite(reps$PersonRMSE) & reps$PersonRMSE <= target_person_rmse,
                      "met", "shortfall")
@@ -555,55 +605,125 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   data_rows <- first & observed
   outcome_nodes <- c("CalibrationReady", "TargetPrecisionMet")
   estimator <- if ("Estimator" %in% names(reps)) reps$Estimator else rep(simulation$settings$method[1L], nrow(reps))
-  methods <- unique(estimator)
-  if ("Estimator" %in% names(bn_risk$nodes)) {
-    if (!all(methods %in% bn_risk$nodes$Estimator$states)) {
-      stop("Estimator states in the supplied prior do not cover the fitted methods.", call. = FALSE)
+  prior_cpts <- bn_risk$cpts
+  past <- bn_risk$empirical_counts
+  if (!is.null(bn_risk$base_cpts)) {
+    prior_cpts <- bn_risk$base_cpts
+  } else if (previous) {
+    # Recover original Dirichlet mass from older saved posterior tables.
+    for (nd in names(past)) {
+      arr <- prior_cpts[[nd]]
+      cnt <- matrix(past[[nd]], nrow = dim(arr)[1L])
+      mass <- sweep(matrix(arr, nrow = nrow(cnt)), 2L, prior_strength + colSums(cnt), "*") - cnt
+      prior_cpts[[nd]][] <- pmax(0, mass) / prior_strength
     }
-    emp_df$Estimator <- estimator
-  } else if (length(methods) > 1L) {
-    # Condition fit outcomes on method; the inputs and operational events
-    # are common to all estimators fitted to the same generated ratings.
-    bn_risk$nodes$Estimator <- list(states = methods, parents = character())
-    bn_risk$cpts$Estimator <- array(rep(1 / length(methods), length(methods)),
-                                    dimnames = list(Estimator = methods), dim = length(methods))
-    emp_df$Estimator <- estimator
-    for (nd in outcome_nodes) {
-      prior <- bn_risk$cpts[[nd]]
-      bn_risk$nodes[[nd]]$parents <- c(bn_risk$nodes[[nd]]$parents, "Estimator")
-      bn_risk$cpts[[nd]] <- array(rep(prior, length(methods)), dim = c(dim(prior), length(methods)),
-                                 dimnames = c(dimnames(prior), list(Estimator = methods)))
-    }
-    bn_risk$edges <- rbind(bn_risk$edges, data.frame(from = "Estimator", to = outcome_nodes))
   }
-  panel_counts <- list()
-  if (isTRUE(bn_risk$fitted)) bn_risk$params$panel_dropout_cpt <- TRUE
-  if (!isTRUE(bn_risk$params$panel_dropout_cpt)) {
-    profiles <- lapply(simulation$comparison$audits, function(a) {
-      panel_dropout_profile(a$raters$Essays, w_lim, bn_risk$params$dropout_rates)
-    })
-    keys <- vapply(profiles, `[[`, character(1), "key")[reps$Design]
-    probabilities <- vapply(profiles, `[[`, numeric(1), "probability")[reps$Design]
-    for (k in unique(keys[data_rows])) {
-      panel_counts[[k]] <- tabulate(match(drop_st[data_rows & keys == k], c("none", "present")), 2L)
+  old_methods <- bn_risk$nodes$Estimator$states
+  if (is.null(old_methods)) old_methods <- bn_risk$methods
+  if (previous && !length(old_methods)) {
+    if (length(unique(estimator)) != 1L) {
+      stop("Refit the original single-method simulation before adding new estimator states.", call. = FALSE)
     }
-    for (w in unique(workload_st[data_rows])) {
-      p <- mean(probabilities[data_rows & workload_st == w])
-      bn_risk$cpts$RaterDropout[, w] <- c(1 - p, p)
+    old_methods <- unique(estimator)
+    bn_risk$method_counts <- stats::setNames(bn_risk$n_observations, old_methods)
+  }
+  methods <- unique(c(old_methods, estimator))
+  if (length(methods) > 1L) {
+    emp_df$Estimator <- estimator
+    # Preserve each method's outcomes when a later batch adds an estimator.
+    prev_states <- bn_risk$nodes$Estimator$states
+    if (!identical(prev_states, methods)) {
+      for (nd in outcome_nodes) {
+        arr <- prior_cpts[[nd]]
+        shape <- dim(arr)
+        labels <- dimnames(arr)
+        if (!is.null(prev_states)) {
+          shape <- utils::head(shape, -1L)
+          labels <- utils::head(labels, -1L)
+        }
+        n <- prod(shape)
+        expanded <- array(rep(as.numeric(arr)[seq_len(n)], length(methods)),
+          dim = c(shape, length(methods)), dimnames = c(labels, list(Estimator = methods)))
+        expanded[seq_along(arr)] <- arr
+        prior_cpts[[nd]] <- expanded
+        if (!is.null(past[[nd]])) {
+          counts <- matrix(0L, nrow = shape[1L], ncol = length(expanded) / shape[1L])
+          counts[seq_along(past[[nd]])] <- past[[nd]]
+          past[[nd]] <- counts
+        }
+        if (is.null(prev_states)) bn_risk$nodes[[nd]]$parents <- c(bn_risk$nodes[[nd]]$parents, "Estimator")
+      }
+      if (is.null(prev_states)) bn_risk$edges <- rbind(bn_risk$edges, data.frame(from = "Estimator", to = outcome_nodes))
+      bn_risk$nodes$Estimator <- list(states = methods, parents = character())
+      prior_cpts$Estimator <- array(rep(1 / length(methods), length(methods)),
+        dim = length(methods), dimnames = list(Estimator = methods))
+      past$Estimator <- numeric(length(methods))
+      if (length(old_methods)) past$Estimator[seq_along(old_methods)] <- bn_risk$method_counts[old_methods]
+    }
+  }
+  original_cpts <- prior_cpts
+  # Shared uniform draws generate exactly the same dropout event if the
+  # assigned rater IDs and their effective dropout thresholds are identical.
+  audits <- simulation$comparison$audits
+  generation <- simulation$settings$bn_risk$params
+  ids <- sort(unique(unlist(lapply(audits, function(a) a$raters$Rater))), method = "radix")
+  union_load <- NULL
+  if (!is.null(generation) && !isTRUE(simulation$randomization$candidate_workload)) {
+    pairs <- unique(do.call(rbind, lapply(simulation$comparison$designs, `[`, c("Rater", "Person"))))
+    union_load <- table(pairs$Rater)
+  }
+  events <- vapply(audits, function(a) {
+    raters <- a$raters[order(a$raters$Rater, method = "radix"), ]
+    loads <- if (is.null(union_load)) raters$Essays else union_load[raters$Rater]
+    rates <- if (is.null(generation)) 0 else generation$dropout_rates[workload_state(loads, generation$workload_limit)]
+    floor_rate <- simulation$settings$rater_dropout
+    if (is.null(floor_rate)) floor_rate <- 0
+    paste(match(raters$Rater, ids), sprintf("%.17g", pmax(floor_rate, rates)), collapse = "/")
+  }, character(1))
+  event <- data.frame(replicate = reps$Replicate, panel = unname(events[reps$Design]))
+  known <- which(data_rows & !is.na(drop_st))
+  dropout_rows <- rep(FALSE, nrow(reps))
+  dropout_rows[known] <- !duplicated(cbind(event[known, , drop = FALSE], workload = workload_st[known]))
+  panel_counts <- bn_risk$panel_dropout_counts
+  if (is.null(panel_counts)) panel_counts <- list()
+  if (!isTRUE(bn_risk$params$panel_dropout_cpt)) {
+    profiles <- lapply(audits, function(a) panel_dropout_profile(a$raters$Essays, w_lim, bn_risk$params$dropout_rates))
+    keys <- vapply(profiles, `[[`, character(1), "key")[reps$Design]
+    distinct <- known[!duplicated(cbind(event[known, , drop = FALSE], profile = keys[known]))]
+    for (k in unique(keys[distinct])) {
+      count <- tabulate(match(drop_st[distinct[keys[distinct] == k]], c("none", "present")), 2L)
+      if (!is.null(panel_counts[[k]])) count <- count + panel_counts[[k]]
+      panel_counts[[k]] <- count
+    }
+    # Average the panel priors within each workload over accumulated exposures.
+    rates <- bn_risk$params$dropout_rates
+    weights <- weighted <- numeric(length(rates))
+    for (k in names(panel_counts)) {
+      n <- as.integer(strsplit(k, "/", fixed = TRUE)[[1L]])
+      w <- max(which(n > 0))
+      weight <- sum(panel_counts[[k]])
+      weights[w] <- weights[w] + weight
+      weighted[w] <- weighted[w] + weight * (1 - prod((1 - rates)^n))
+    }
+    for (w in which(weights > 0)) {
+      p <- weighted[w] / weights[w]
+      prior_cpts$RaterDropout[, w] <- c(1 - p, p)
     }
   }
 
-  updated_cpts <- bn_risk$cpts
+  updated_cpts <- prior_cpts
   counts_store <- list()
 
   for (nd in names(bn_risk$nodes)) {
     st <- bn_risk$nodes[[nd]]$states
     pa <- bn_risk$nodes[[nd]]$parents
-    prior_arr <- bn_risk$cpts[[nd]]
+    prior_arr <- prior_cpts[[nd]]
     rows <- if (nd %in% c(outcome_nodes, "Estimator")) observed else data_rows
+    if (nd == "RaterDropout") rows <- dropout_rows
     rows <- rows & stats::complete.cases(emp_df[c(nd, pa)])
     if (!length(pa)) {
       cnt <- tabulate(match(emp_df[[nd]][rows], st), length(st))
+      if (!is.null(past[[nd]])) cnt <- cnt + past[[nd]]
       post <- (prior_strength * as.numeric(prior_arr) + cnt)
       post <- post / sum(post)
       updated_cpts[[nd]] <- array(post, dim = length(st), dimnames = dimnames(prior_arr))
@@ -618,6 +738,7 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
         mask <- rows
         for (p_nm in pa) mask <- mask & (emp_df[[p_nm]] %in% pa_grid[[p_nm]][g])
         cnt <- if (any(mask)) tabulate(match(emp_df[[nd]][mask], st), length(st)) else integer(length(st))
+        if (!is.null(past[[nd]])) cnt <- cnt + past[[nd]][, g]
         cnt_mat[, g] <- cnt
         col_post <- prior_strength * prior_mat[, g] + cnt
         post_mat[, g] <- col_post / sum(col_post)
@@ -629,9 +750,18 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
 
   out <- bn_risk
   out$cpts <- updated_cpts
-  out$fitted <- TRUE
+  out$fitted <- previous || any(observed)
   out$empirical_counts <- counts_store
-  out$n_observations <- sum(data_rows)
+  out$target_spec <- target_spec
+  out$anchor_ids <- anchor_ids
+  out$rater_only <- rater_only
+  out$target_all_fixed <- all(fixed) && (!previous || isTRUE(bn_risk$target_all_fixed))
+  out$replication_batches <- batches
+  out$methods <- methods
+  out$method_counts <- stats::setNames(tabulate(match(estimator[observed], methods), length(methods)), methods)
+  if (length(bn_risk$method_counts)) out$method_counts[old_methods] <- out$method_counts[old_methods] + bn_risk$method_counts[old_methods]
+  out$base_cpts <- original_cpts
+  out$n_observations <- sum(data_rows) + if (previous) bn_risk$n_observations else 0L
   out$panel_dropout_counts <- panel_counts
   out$prior_strength <- prior_strength
   out
@@ -642,7 +772,7 @@ print.mfrmplanr_bn_risk <- function(x, ...) {
   cat("  Nodes  :", length(x$nodes), "(", paste(names(x$nodes), collapse = ", "), ")\n")
   cat("  Edges  :", nrow(x$edges), "\n")
   cat("  Status :", if (isTRUE(x$fitted)) sprintf("Posterior-updated (%d simulation runs)", x$n_observations) else "Prior specification", "\n")
-  inf <- exact_bn_inference(x)
+  inf <- query_bn_risk(x)
   cat(sprintf("  Baseline P(Connected) = %.1f%% | P(Ready) = %.1f%% | P(TargetMet) = %.1f%%\n",
               100 * inf$marginals$RealizedConnected["connected"],
               100 * inf$marginals$CalibrationReady["ready"],

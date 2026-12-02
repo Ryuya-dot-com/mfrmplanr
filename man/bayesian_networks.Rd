@@ -68,7 +68,7 @@ cumulative rater severity drift and observation noise.}
 \item{dropout_rates, cell_loss_rates}{Workload-indexed probabilities of rater
 dropout and concentrated cell missingness.}
 \item{workload_limit}{Reference number of assigned examinees per rater for determining low, moderate and high workload. This is separate from a design feasibility budget.}
-\item{custom_cpts}{Optional named list overriding node conditional probability tables. Each conditional column must contain finite probabilities summing to one. Supplied state labels must follow the network order. A custom RaterDropout table specifies panel-event probabilities.}
+\item{custom_cpts}{Optional named list overriding node conditional probability tables. Each conditional column must contain finite probabilities summing to one. Supplied state labels must follow the network order. A custom RaterDropout table specifies panel-event probabilities for inference. Simulation draws individual rater events using dropout_rates.}
 \item{comparison}{An \code{mfrmplanr_designs} object.}
 \item{bn_risk}{An \code{mfrmplanr_bn_risk} object.}
 \item{target_cells_per_rater}{Reference rating count per rater for sample support.}
@@ -92,6 +92,9 @@ workloads, the prior is \eqn{1-\prod_r(1-p_r)}. Without a design the default
 prior uses one reference rater. An observed rater with all cells lost through
 cell missingness does not count as a whole-rater dropout. The remaining default
 conditional tables are heuristic priors.
+A selected assignment fixes the workload state using its maximum assigned
+examinees per rater. To explore another workload, change the assignment or
+condition the network without a selected design.
 Empirical updates count observed operational events once per candidate and
 replication. Unknown states and unknown parents do not contribute to that
 conditional table. The panel forecast uses dropout counts from matching
@@ -99,6 +102,20 @@ workload profiles. Multi-method results additionally condition calibration and
 precision on the Estimator node. Use \code{evidence = list(Estimator = "MML")}
 to inspect one method. Without estimator evidence, a base design averages over
 methods. By default fitting uses the generating risk model when one was supplied.
+Within a replication, candidates with the same rater IDs and the same
+per-rater dropout thresholds share one dropout observation per matching
+conditioning state or panel profile. Partially overlapping panels can still
+be dependent. For older simulations without recorded dropout counts, the
+dropout table is updated only when the saved generating mechanism identifies
+the cause. Other observable nodes still contribute.
+Supply a fitted network to accumulate counts from independent batches with
+the same targets, anchors (for rater targets), and prior strength. The
+posterior retains the original prior and past cell counts. Seeded batches
+must have disjoint replicate IDs for any reused seed. An empty update leaves
+a fitted network intact. A rater-only target for an entirely fixed panel
+has no precision outcome. The forecast and query report \code{NA} for
+that target. For joint person and rater goals, the person goal remains
+applicable.
 }
 \value{
 \code{bn_generating_model()} returns an \code{mfrmplanr_bn_generator} object;

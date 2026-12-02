@@ -255,18 +255,23 @@ planner_format_kable <- function(ranking_df) {
     Plan = ranking_df$BaseDesign,
     Estimator = ranking_df$Estimator,
     RatingsPerRaterCol = sprintf("%d (%.0f)", ranking_df$RatingCells, ranking_df$RatingsPerRater),
-    Usable = sprintf("%s [%s, %s]", fmt_pct(ranking_df$UsableRate),
+    Usable = sprintf("%s (%d/%d) [%s, %s]", fmt_pct(ranking_df$UsableRate),
+                     ranking_df$UsableReplicates, ranking_df$PlannedReplicates,
                      fmt_pct(ranking_df$UsableLower), fmt_pct(ranking_df$UsableUpper)),
     PersonR2Col = fmt_val_se(ranking_df$MeanPersonR2, r2_se, 3),
     `Person RMSE` = fmt_val_se(ranking_df$MeanPersonRMSE, p_se, 3),
-    `Rater RMSE` = fmt_val_se(ranking_df$MeanRaterRMSE, r_se, 3),
+    `Rater RMSE` = ifelse(ranking_df$RaterTargetApplicable,
+      sprintf("%s<br>Panel: %d/%d [%s, %s]", fmt_val_se(ranking_df$MeanRaterRMSE, r_se, 3),
+        ranking_df$RaterReplicates, ranking_df$PlannedReplicates,
+        fmt_pct(ranking_df$RaterPlannedLower), fmt_pct(ranking_df$RaterPlannedUpper)),
+      "Not applicable (all raters fixed)"),
     `Scale Ratio` = fmt_val_se(ranking_df$MeanScaleRatio, sr_se, 2),
     Decision = badge,
     check.names = FALSE,
     stringsAsFactors = FALSE
   )
   names(disp)[3L] <- "Ratings (Per Rater)"
-  names(disp)[4L] <- "Usable [95% CI]"
+  names(disp)[4L] <- "All persons [95% CI]"
   names(disp)[5L] <- paste0("Person r", "\u00b2", " (\u00b1MCSE)")
   names(disp)[7L] <- "Rater RMSE (\u00b1MCSE)"
 
@@ -528,8 +533,14 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
       target_rel, target_rater_rmse
     ),
     "plot(bn_post)",
-    "plot(simulation, metric = 'person', x_axis = 'design')",
-    "plot_representative_fit(simulation, type = 'wright')",
+    "runs <- simulation$replicates",
+    "if (any(is.finite(runs$PersonRMSE))) print(plot(simulation, metric = 'person', x_axis = 'design'))",
+    "i <- which(runs$Attempted)[1L]",
+    "if (is.na(i)) {",
+    "  message('No attempted fit: ', paste(unique(runs$Status), collapse = ', '))",
+    "} else {",
+    "  print(plot_representative_fit(simulation, design = runs$Design[i], replicate = runs$Replicate[i], type = 'wright'))",
+    "}",
     sep = "\n"
   )
 }

@@ -348,7 +348,7 @@ ui <- fluidPage(
           p(
             style = "color:#475569; font-size:0.88em;",
             tags$strong("3-Tier Decision Guide: "),
-            tags$strong("Pass"), " = clears all targets including the exact 95% binomial interval for usability and 95% Monte Carlo intervals for precision; ",
+            tags$strong("Pass"), " = clears all targets including the exact 95% intervals for all-person and full-panel availability and 95% Monte Carlo intervals for precision; ",
             tags$strong("Borderline"), " = point estimate passes, but 95% MC interval crosses a threshold (or < 15 reps — increase Replications to confirm); ",
             tags$strong("Scale Ratio"), " near 1.00 indicates unbiased logit scaling (> 1.10 signals small-sample JML expansion)."
           ),
@@ -410,7 +410,6 @@ ui <- fluidPage(
                 "None (unconditional forecast)" = "none",
                 "Given CalibrationReady = not_ready (diagnose failure root cause)" = "not_ready",
                 "Given RaterDropout = present (impact of absent raters)" = "dropout",
-                "Given WorkloadPressure = high (overload scenario)" = "overload",
                 "Given TargetPrecisionMet = met (required conditions)" = "met"
               ),
               selected = "none"
@@ -419,7 +418,7 @@ ui <- fluidPage(
           uiOutput("bnEstimatorUI"),
           p(
             style = "color:#475569; font-size:0.88em;",
-            "In Operational Risk view, ", tags$code("MutualInfoTarget"),
+            "The assignment fixes the workload state. In Operational Risk view, ", tags$code("MutualInfoTarget"),
             " quantifies how strongly each node drives ", tags$code("TargetPrecisionMet"),
             " (aligned directly with your Target r\u00b2 and Max. Rater RMSE sliders after simulation)."
           ),
@@ -823,16 +822,18 @@ server <- function(input, output, session) {
     solid_rows <- rk[rk$Tier == "Pass", , drop = FALSE]
     border_rows <- rk[rk$Tier == "Borderline", , drop = FALSE]
 
+    coverage <- function(row) sprintf("All persons: %d/%d planned runs. Full rater panel: %d/%d.",
+      row$UsableReplicates, row$PlannedReplicates, row$RaterReplicates, row$PlannedReplicates)
     if (nrow(solid_rows) > 0L) {
       rec <- solid_rows[1L, , drop = FALSE]
       div(
         class = "rec-pass",
         tags$strong("Recommended minimum-workload passing plan: "),
         sprintf(
-          "%s with %s (%d total ratings; %.0f per rater) \u2014 Person r\u00b2 = %.3f (\u00b1%.3f), Rater RMSE = %.3f (\u00b1%.3f) logits (%.0f%% usable).",
+          "%s with %s (%d total ratings; %.0f per rater) \u2014 Person r\u00b2 = %.3f (\u00b1%.3f), Rater RMSE = %.3f (\u00b1%.3f) logits. %s",
           rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater,
           rec$MeanPersonR2, rec$PersonR2MCSE, rec$MeanRaterRMSE, rec$RaterMCSE,
-          100 * rec$UsableRate
+          coverage(rec)
         )
       )
     } else if (nrow(border_rows) > 0L) {
@@ -841,15 +842,15 @@ server <- function(input, output, session) {
         class = "rec-border",
         tags$strong("Lowest-workload candidate passes on point estimates, with borderline uncertainty: "),
         sprintf(
-          "%s with %s (%d ratings; %.0f per rater) \u2014 %s. Increase Replications (e.g., >= 50) or sample size to confirm.",
-          rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater, rec$Decision
+          "%s with %s (%d ratings; %.0f per rater) \u2014 %s. %s",
+          rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater, rec$Decision, coverage(rec)
         )
       )
     } else {
       div(
         class = "rec-warn",
         tags$strong("No candidate met all thresholds. "),
-        "Increase raters per examinee (or context facets) to raise Person r\u00b2, or increase Examinees P / anchor examinees k to lower Rater RMSE."
+        sprintf("%s (%s): %s. %s", rk$BaseDesign[1L], rk$Estimator[1L], rk$Decision[1L], coverage(rk[1L, ]))
       )
     }
   })
@@ -923,20 +924,25 @@ server <- function(input, output, session) {
   output$repDesignUI <- renderUI({
     req(input$run_btn > 0L)
     sim <- sim_res()$simulation
-    elig <- sim$summary$Design[sim$summary$Attempted > 0L]
-    if (!length(elig)) elig <- sim$summary$Design
-    selectInput("rep_design", "Simulated candidate", choices = elig, selected = elig[1L])
+    runs <- sim$replicates
+    attempted <- runs[runs$Attempted, , drop = FALSE]
+    first <- attempted[!duplicated(attempted$Design), , drop = FALSE]
+    if (!nrow(first)) return(tags$p("No fit was attempted: ", paste(unique(runs$Status), collapse = ", ")))
+    choices <- stats::setNames(first$Design, sprintf("%s (replicate %d)", first$Design, first$Replicate))
+    selectInput("rep_design", "Simulated candidate", choices = choices, selected = first$Design[1L])
   })
 
   output$repFitPlotly <- renderPlotly({
     req(input$run_btn > 0L)
     sim <- sim_res()$simulation
-    dsn <- input$rep_design %||% sim$summary$Design[1L]
-    if (!dsn %in% names(sim$comparison$designs)) dsn <- names(sim$comparison$designs)[1L]
+    runs <- sim$replicates
+    dsn <- input$rep_design
+    chosen <- which(runs$Attempted & runs$Design %in% dsn)[1L]
+    req(!is.na(chosen))
     planner_plot(plot_representative_fit,
       sim,
-      design = dsn,
-      replicate = 1L,
+      design = runs$Design[chosen],
+      replicate = runs$Replicate[chosen],
       type = input$rep_plot_type %||% "wright",
       palette = input$palette %||% "okabe_ito",
       interactive = TRUE
@@ -955,7 +961,6 @@ server <- function(input, output, session) {
       input$bn_evidence_preset %||% "none",
       not_ready = list(CalibrationReady = "not_ready"),
       dropout   = list(RaterDropout = "present"),
-      overload  = list(WorkloadPressure = "high"),
       met       = list(TargetPrecisionMet = "met"),
       list()
     )

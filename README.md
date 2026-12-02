@@ -37,7 +37,11 @@ R CMD INSTALL /path/to/mfrmplanr
 The planner uses an exact 95% binomial interval for usability across all planned
 replications. With 15 usable fits out of 15, the lower limit is 78.2%, so a
 90% usability target remains borderline. Change the decision sliders to rerank
-a completed run. A roster is recommended only for a confirmed passing plan.
+a completed run. When a rater RMSE target is selected, the same availability
+requirement applies to the entire rater panel. A low RMSE in the handful of
+replications retaining every rater cannot qualify a design. The table reports
+both counts over all planned runs. A roster is recommended only for a
+confirmed passing plan within the specified workload limits.
 
 ## Create an assignment from workload constraints
 

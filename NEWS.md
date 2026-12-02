@@ -3,6 +3,13 @@
 * Design recommendations now use exact 95% usability intervals and all-person recovery. Changing a decision target updates the saved results and plots. Exported scripts select only confirmed passing plans.
 * Operational risk uses each candidate's rater loads, shares random draws across estimators, and counts observed panel events once. Posterior precision and readiness are estimator-specific. The interactive planner checks assignment size before allocation.
 
+* Design ranking now checks full-panel rater availability, all-person availability,
+  and supplied workload limits. Fully anchored rater targets are marked inapplicable.
+  Diagnostic plots replay attempted replications, including historical missingness rules.
+* Independent cell missingness combines with queue-related fatigue. Risk queries
+  use the actual workload of an assignment. Empirical updates retain prior batches,
+  count shared panel draws once, and distinguish identifiable historical rater losses.
+
 * Upgraded estimation and diagnostic integration to `mfrmr (>= 0.4.0)`:
   * Added MML population modes `"fixed_standard_normal"` (`population_sd = 1`),
     `"estimate"` (joint mean and SD estimation), and `"estimate_mean"` (estimated

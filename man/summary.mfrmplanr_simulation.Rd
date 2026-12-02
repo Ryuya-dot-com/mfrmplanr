@@ -68,6 +68,17 @@ columns cause an explicit error rather than reconstructing unrecorded facts.
 Ranking uses all planned replications as the denominator of \code{UsableRate}
 and its two-sided exact 95\% binomial interval (\code{UsableLower}, \code{UsableUpper}).
 The overview reports the corresponding interval among attempted fits.
+With a requested rater RMSE target, the same minimum also applies to
+\code{RaterReplicates / PlannedReplicates}. The ranking reports this proportion
+and its exact interval as \code{RaterPlannedRate}, \code{RaterPlannedLower}
+and \code{RaterPlannedUpper}. Only replications returning the full-panel
+RMSE contribute to the conditional mean. Person squared correlation and Fair
+RMSE targets likewise use their own finite replicate counts (\code{PersonR2Replicates}
+and \code{FairReplicates}) and exact availability intervals. For an entirely anchored panel
+there is no free severity to recover. A rater-only precision decision is
+\code{"Not applicable"}; with additional targets the decision uses those
+remaining targets. Exceeding a specified rating budget or per-rater load
+limit disqualifies a design from recommendation.
 Person squared correlations use only replications with scores for every planned person.
 If none are available, a requested person correlation target fails.
 \code{Pass} is a logical indicator for meeting point targets. Use \code{Tier == "Pass"}

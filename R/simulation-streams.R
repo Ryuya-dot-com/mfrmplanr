@@ -8,7 +8,8 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
                                     bn_model = NULL, bn_risk = NULL,
                                     rater_panel = c("fixed", "random"),
                                     rater_mean = 0, rater_sd = NULL,
-                                    context_severity = NULL, candidate_rows = NULL) {
+                                    context_severity = NULL, candidate_rows = NULL,
+                                    legacy_cell_loss = FALSE) {
   rater_panel <- match.arg(rater_panel)
   old_kind <- RNGkind()
   # R does not serialize the cached Box-Muller normal in .Random.seed.
@@ -70,7 +71,8 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
   dropped <- matrix(0L, length(candidate_rows), length(ids))
   if (!is.null(bn_risk)) {
     probs <- lapply(queues, bn_loss_probabilities, bn_risk = bn_risk,
-                    cell_missing = cell_missing, rater_dropout = rater_dropout)
+                    cell_missing = cell_missing, rater_dropout = rater_dropout,
+                    legacy_cell_loss = legacy_cell_loss)
     candidate_observed <- lapply(candidate_rows, function(i) matrix(TRUE, length(i), length(ids)))
   }
   if (candidate_drift) {
@@ -183,7 +185,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
        dropped = dropped, ability = ability, rater_matrix = rater_matrix,
        scores = scores, observed = observed,
        randomization = list(seed = seed, generator = "lecuyer_replication_substreams_v1",
-         candidate_workload = !union_mask,
+         candidate_workload = !union_mask, independent_cell_loss = !legacy_cell_loss,
          rng_kind = c("L'Ecuyer-CMRG", "Inversion", "Rejection"),
          initial = initial, replicate_ids = ids, replicate_streams = streams,
          people = people, raters = raters,

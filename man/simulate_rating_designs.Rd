@@ -35,7 +35,11 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   \item{bn_model}{Optional \code{\link{bn_generating_model}} object introducing
   subskill DAG dependencies, rater halo effects, or workload drift.}
   \item{bn_risk}{Optional \code{\link{bn_operational_risk}} object generating
-  workload-dependent rater dropout and fatigue cell missingness.}
+  workload-dependent rater dropout and fatigue cell missingness. For a
+  surviving rater with a queue-specific fatigue loss probability q, a cell is
+  retained with probability (1 - cell_missing)(1 - q). A cell_missing value
+  of one removes every cell. Whole-rater dropout uses the larger of the
+  specified baseline and the workload-specific dropout rate.}
   \item{cell_missing, rater_dropout}{Probabilities in [0,1] for independent cell
   loss and whole-rater dropout per replication. Require explicit seed. Missingness
   uses separate substreams and preserves the original generated ratings.}

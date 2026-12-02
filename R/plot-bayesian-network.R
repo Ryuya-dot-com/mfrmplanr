@@ -157,6 +157,7 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
 
   lay$TopState <- vapply(nodes, function(nd) {
     m <- q$marginals[[nd]]
+    if (all(is.na(m))) return(paste0(nd, "\nNot applicable"))
     best <- names(m)[which.max(m)]
     sprintf("%s\n%s: %.0f%%", nd, best, 100 * max(m))
   }, character(1))

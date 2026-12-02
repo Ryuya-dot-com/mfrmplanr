@@ -39,7 +39,7 @@ plot_representative_fit(x, design = NULL, replicate = 1L,
 \item{type}{Plot view passed to \pkg{mfrmr}.}
 \item{theta_range, theta_points}{Ability grid passed to \code{mfrmr::compute_information()}.}
 \item{simulation}{Result of \code{simulate_rating_designs()}.}
-\item{replicate}{Simulated replicate ID to replay.}
+\item{replicate}{Recorded integer replicate ID to replay. An excluded design or replication with no attempted calibration reports its original exclusion reason.}
 \item{x}{An \code{mfrmplanr_simulation} or \code{mfrm_fit} object.}
 \item{d_study_grid}{Optional allocation grid when \code{type = "dstudy_frontier"}.}
 \item{palette, base_size, interactive}{Visual theme and optional \pkg{plotly} conversion.}

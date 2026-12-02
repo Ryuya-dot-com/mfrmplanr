@@ -219,11 +219,17 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   if (!is.character(design) || length(design) != 1L || !design %in% names(designs)) {
     stop("Unknown `design` name.", call. = FALSE)
   }
-  replicate <- as.integer(replicate)
-  if (length(replicate) != 1L || is.na(replicate) || !replicate %in% simulation$settings$replicate_ids) {
+  if (!is.numeric(replicate) || length(replicate) != 1L || !is.finite(replicate) ||
+      !replicate %in% simulation$settings$replicate_ids) {
     stop("`replicate` must be one of the simulated `replicate_ids`.", call. = FALSE)
   }
 
+  runs <- simulation$replicates
+  run <- runs[runs$Design == design & runs$Replicate == replicate, , drop = FALSE]
+  if (nrow(run) != 1L) stop("Missing or ambiguous replicate record.", call. = FALSE)
+  if (!isTRUE(run$Attempted)) {
+    stop("Fit was not attempted for ", design, ", replicate ", replicate, " (", run$Status, ").", call. = FALSE)
+  }
   st <- simulation$settings
   cond_row <- simulation$conditions[simulation$conditions$Design == design, , drop = FALSE]
   method_use <- if (nrow(cond_row) && "Method" %in% names(cond_row)) cond_row$Method[1L] else st$method[1L]
@@ -300,6 +306,7 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
       rater_panel = if (is.null(st$rater_panel)) "fixed" else st$rater_panel,
       rater_mean = if (is.null(st$rater_mean)) 0 else st$rater_mean,
       rater_sd = st$rater_sd,
+      legacy_cell_loss = !isTRUE(simulation$randomization$independent_cell_loss),
       candidate_rows = if (isTRUE(simulation$randomization$candidate_workload)) list(idx) else NULL,
       context_severity = ctx_only_sev
     )
