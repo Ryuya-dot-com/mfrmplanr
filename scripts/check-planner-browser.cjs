@@ -27,6 +27,15 @@ async function main() {
       console.log(plan, method, usable, r2, rmse);
     }
     assert.equal(expected.size, 0);
+    const firstBanner = await app.locator("#decisionBanner").innerText();
+    assert.match(firstBanner, /borderline/i);
+    await app.locator("#target_rel").evaluate(input => {
+      const slider = window.jQuery(input).data("ionRangeSlider");
+      slider.update({ from: 0.95 });
+      window.jQuery(input).trigger("change");
+    });
+    await app.getByText("No candidate met all thresholds.", { exact: true }).waitFor();
+    assert.equal(await rows.count(), 6);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

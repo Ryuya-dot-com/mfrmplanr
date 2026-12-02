@@ -27,12 +27,17 @@ If the current binary is not yet available for your platform, use
 `mfrmplanr` from a downloaded source archive or a repository checkout, use:
 
 ```sh
-R CMD INSTALL /path/to/mfrmplanr_0.1.0.tar.gz
+R CMD INSTALL /path/to/mfrmplanr_0.2.0.tar.gz
 # Or, from a checkout:
 R CMD INSTALL /path/to/mfrmplanr
 ```
 
 `glmmplanr` covers sample-size planning for binary participant-by-item designs.
+
+The planner uses an exact 95% binomial interval for usability across all planned
+replications. With 15 usable fits out of 15, the lower limit is 78.2%, so a
+90% usability target remains borderline. Change the decision sliders to rerank
+a completed run. A roster is recommended only for a confirmed passing plan.
 
 ## Create an assignment from workload constraints
 

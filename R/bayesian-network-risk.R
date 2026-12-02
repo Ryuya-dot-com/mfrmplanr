@@ -108,15 +108,26 @@ bn_operational_risk <- function(dropout_rates = c(low = 0.02, moderate = 0.08, h
   )
 
   if (!is.null(custom_cpts)) {
-    if (!is.list(custom_cpts) || is.null(names(custom_cpts)) || any(!names(custom_cpts) %in% names(cpts))) {
+    if (!is.list(custom_cpts) || is.null(names(custom_cpts)) || anyDuplicated(names(custom_cpts)) || any(!names(custom_cpts) %in% names(cpts))) {
       stop("`custom_cpts` must be a named list matching known risk BN nodes.", call. = FALSE)
     }
     for (nm in names(custom_cpts)) {
       cand <- custom_cpts[[nm]]
-      if (!is.array(cand) || !identical(dim(cand), dim(cpts[[nm]]))) {
+      if (!is.array(cand) || !identical(unname(dim(cand)), unname(dim(cpts[[nm]])))) {
         stop("Custom CPT for '", nm, "' must have dimensions ",
              paste(dim(cpts[[nm]]), collapse = " x "), ".", call. = FALSE)
       }
+      expected <- dimnames(cpts[[nm]])
+      if (!is.numeric(cand) || any(!is.finite(cand)) || any(cand < 0 | cand > 1) ||
+          any(abs(colSums(matrix(cand, nrow = dim(cand)[1L])) - 1) > 1e-8)) {
+        stop("Invalid probabilities in custom CPT for '", nm, "'.", call. = FALSE)
+      }
+      labels <- dimnames(cand)
+      if (!is.null(labels) && (!identical(unname(labels), unname(expected)) ||
+          (!is.null(names(labels)) && !identical(names(labels), names(expected))))) {
+        stop("Incorrect state labels or dimension order in custom CPT for '", nm, "'.", call. = FALSE)
+      }
+      dimnames(cand) <- expected
       cpts[[nm]] <- cand
     }
   }
@@ -140,6 +151,7 @@ bn_operational_risk <- function(dropout_rates = c(low = 0.02, moderate = 0.08, h
       params = list(
         dropout_rates = dropout_rates,
         cell_loss_rates = cell_loss_rates,
+        panel_dropout_cpt = "RaterDropout" %in% names(custom_cpts),
         workload_limit = workload_limit
       ),
       fitted = FALSE,
@@ -293,6 +305,31 @@ design_to_root_priors <- function(overview_row, workload_limit = 20, target_cell
   list(WorkloadPressure = p_work, LinkTopology = p_link, SampleSupport = p_samp)
 }
 
+# Independent rater dropout becomes one event for the assigned panel. A
+# user-specified RaterDropout CPT already describes the panel event.
+panel_dropout_profile <- function(loads, limit, rates) {
+  state <- workload_state(loads, limit)
+  n <- tabulate(match(state, names(rates)), length(rates))
+  list(key = paste(n, collapse = "/"), probability = 1 - prod(1 - rates[state]))
+}
+
+risk_for_panel <- function(bn, loads, limit) {
+  custom <- bn$params$panel_dropout_cpt
+  if (is.null(custom)) {
+    custom <- !isTRUE(all.equal(as.numeric(bn$cpts$RaterDropout[2L, ]),
+                               as.numeric(bn$params$dropout_rates)))
+  }
+  if (custom ||
+      (isTRUE(bn$fitted) && is.null(bn$panel_dropout_counts))) return(bn)
+  profile <- panel_dropout_profile(loads, limit, bn$params$dropout_rates)
+  p <- profile$probability
+  counts <- bn$panel_dropout_counts[[profile$key]]
+  if (length(counts)) p <- (p * bn$prior_strength + counts[2L]) / (bn$prior_strength + sum(counts))
+  bn$cpts$RaterDropout["present", ] <- p
+  bn$cpts$RaterDropout["none", ] <- 1 - p
+  bn
+}
+
 predict_design_risk <- function(comparison, bn_risk = bn_operational_risk(),
                                 workload_limit = NULL, target_cells_per_rater = 24) {
   if (!inherits(comparison, "mfrmplanr_designs")) {
@@ -302,13 +339,17 @@ predict_design_risk <- function(comparison, bn_risk = bn_operational_risk(),
     stop("`bn_risk` must come from bn_operational_risk().", call. = FALSE)
   }
   w_lim <- if (!is.null(workload_limit)) workload_limit else
-    if (!is.null(comparison$max_essays_per_rater)) comparison$max_essays_per_rater else bn_risk$params$workload_limit
+    bn_risk$params$workload_limit
 
   ov <- comparison$overview
   rows <- lapply(seq_len(nrow(ov)), function(i) {
     priors <- design_to_root_priors(ov[i, , drop = FALSE], workload_limit = w_lim,
                                     target_cells_per_rater = target_cells_per_rater)
-    inf <- exact_bn_inference(bn_risk, root_priors = priors)
+    panel <- risk_for_panel(bn_risk, comparison$audits[[ov$Design[i]]]$raters$Essays, w_lim)
+    if ("Estimator" %in% names(panel$nodes) && "Estimator" %in% names(ov)) {
+      priors$Estimator <- as.numeric(panel$nodes$Estimator$states == ov$Estimator[i])
+    }
+    inf <- exact_bn_inference(panel, root_priors = priors)
     m <- inf$marginals
     p_disc <- unname(m$RealizedConnected["disconnected"])
     p_miss_cat <- unname(m$FullStepSupport["missing_category"])
@@ -358,8 +399,12 @@ query_bn_risk <- function(bn_risk, evidence = list(), comparison = NULL, design 
     if (is.null(design)) design <- comparison$overview$Design[1L]
     idx <- match(design, comparison$overview$Design)
     if (is.na(idx)) stop("Unknown `design` in `comparison`.", call. = FALSE)
-    w_lim <- if (!is.null(comparison$max_essays_per_rater)) comparison$max_essays_per_rater else bn_risk$params$workload_limit
+    w_lim <- bn_risk$params$workload_limit
+    bn_risk <- risk_for_panel(bn_risk, comparison$audits[[design]]$raters$Essays, w_lim)
     priors <- design_to_root_priors(comparison$overview[idx, , drop = FALSE], workload_limit = w_lim)
+    if ("Estimator" %in% names(bn_risk$nodes) && "Estimator" %in% names(comparison$overview)) {
+      priors$Estimator <- as.numeric(bn_risk$nodes$Estimator$states == comparison$overview$Estimator[idx])
+    }
   }
 
   prior_inf <- exact_bn_inference(bn_risk, evidence = list(), root_priors = priors)
@@ -394,38 +439,33 @@ query_bn_risk <- function(bn_risk, evidence = list(), comparison = NULL, design 
   )
 }
 
-draw_bn_missingness_mask <- function(bn_risk, cells, people, raters,
-                                     base_cell_missing = 0, base_rater_dropout = 0) {
-  w_lim <- bn_risk$params$workload_limit
-  drop_rates <- bn_risk$params$dropout_rates
-  loss_rates <- bn_risk$params$cell_loss_rates
+workload_state <- function(load, limit) {
+  ifelse(load <= 0.65 * limit, "low", ifelse(load <= limit, "moderate", "high"))
+}
 
-  pr_pairs <- unique(cells[c("Person", "Rater")])
-  rater_loads <- tabulate(match(pr_pairs$Rater, raters), length(raters))
-  w_state <- ifelse(rater_loads / w_lim <= 0.65, "low",
-                    ifelse(rater_loads / w_lim <= 1.0, "moderate", "high"))
+# Queue order is deterministic within each candidate and shared across its rubric cells.
+rating_queue <- function(cells, raters) {
+  pairs <- unique(cells[c("Person", "Rater")])
+  pairs <- pairs[order(pairs$Rater, pairs$Person, method = "radix"), , drop = FALSE]
+  r <- match(pairs$Rater, raters)
+  loads <- tabulate(r, length(raters))
+  pos <- sequence(loads) - 1L
+  # Match pairs without concatenating user-supplied IDs.
+  p <- match(cells$Person, unique(pairs$Person))
+  pair_person <- match(pairs$Person, unique(pairs$Person))
+  cell_rater <- match(cells$Rater, raters)
+  index <- match(p + as.double(cell_rater) * nrow(pairs),
+                 pair_person + as.double(r) * nrow(pairs))
+  list(loads = loads, position = pos[index], rater = cell_rater)
+}
 
-  p_drop <- pmin(1, pmax(base_rater_dropout, drop_rates[w_state]))
-  rater_present <- stats::runif(length(raters)) >= p_drop
-
-  # Within present raters, cell missingness escalates toward the end of overloaded queues
-  p_cell_base <- pmin(1, pmax(base_cell_missing, loss_rates[w_state]))
-  pr_ordered <- pr_pairs[order(pr_pairs$Rater, pr_pairs$Person, method = "radix"), , drop = FALSE]
-  by_r <- split(seq_len(nrow(pr_ordered)), pr_ordered$Rater)
-  rel_pos <- numeric(nrow(pr_ordered))
-  for (ix in by_r) {
-    rel_pos[ix] <- if (length(ix) <= 1L) 0.5 else (seq_along(ix) - 1) / (length(ix) - 1)
-  }
-  r_match_pair <- match(pr_ordered$Rater, raters)
-  # Fatigue multiplier from 0.5x at start of queue to 1.5x at end of queue
-  p_pair_loss <- pmin(0.95, p_cell_base[r_match_pair] * (0.5 + rel_pos))
-
-  pr_key_cells <- paste(cells$Person, cells$Rater, sep = "\r")
-  pr_key_ord <- paste(pr_ordered$Person, pr_ordered$Rater, sep = "\r")
-  cell_loss_prob <- p_pair_loss[match(pr_key_cells, pr_key_ord)]
-
-  cell_retained <- stats::runif(nrow(cells)) >= cell_loss_prob
-  cell_retained & rater_present[match(cells$Rater, raters)]
+bn_loss_probabilities <- function(bn_risk, queue, cell_missing, rater_dropout) {
+  state <- workload_state(queue$loads, bn_risk$params$workload_limit)
+  load <- queue$loads[queue$rater]
+  position <- ifelse(load > 1L, queue$position / pmax(1, load - 1L), 0.5)
+  cell <- pmax(cell_missing, bn_risk$params$cell_loss_rates[state])[queue$rater]
+  list(drop = pmax(rater_dropout, bn_risk$params$dropout_rates[state]),
+       cell = pmin(0.95, cell * (0.5 + position)))
 }
 
 fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
@@ -449,17 +489,12 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
     }
   }
 
+  if (missing(bn_risk) && !is.null(simulation$settings$bn_risk)) bn_risk <- simulation$settings$bn_risk
   reps <- simulation$replicates
   ov <- simulation$comparison$overview
-  w_lim <- if (!is.null(simulation$comparison$max_essays_per_rater)) {
-    simulation$comparison$max_essays_per_rater
-  } else {
-    bn_risk$params$workload_limit
-  }
-
+  w_lim <- bn_risk$params$workload_limit
   m_idx <- match(reps$Design, ov$Design)
-  ratio_w <- ov$MaxEssaysPerRater[m_idx] / w_lim
-  workload_st <- ifelse(ratio_w <= 0.65, "low", ifelse(ratio_w <= 1.0, "moderate", "high"))
+  workload_st <- workload_state(ov$MaxEssaysPerRater[m_idx], w_lim)
 
   fv <- if ("FiedlerValue" %in% names(ov)) ov$FiedlerValue[m_idx] else rep(0.3, nrow(reps))
   link_st <- ifelse(ov$Components[m_idx] > 1L, "disconnected",
@@ -469,25 +504,27 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   ratio_s <- pmin(ov$Examinees[m_idx] / 40, cells_per_r / 24)
   samp_st <- ifelse(ratio_s < 0.55, "sparse", ifelse(ratio_s < 1.15, "adequate", "abundant"))
 
-  obs_raters <- ifelse(is.na(reps$ObservedRaters), reps$RatersPlanned, reps$ObservedRaters)
-  drop_st <- ifelse(obs_raters < reps$RatersPlanned, "present", "none")
-
+  # Older simulations did not distinguish a dropped rater from a rater
+  # whose individual ratings were all missing.
+  obs_cells <- reps$ObservedRatingCells
+  observed <- !is.na(obs_cells)
+  drop_st <- rep(NA_character_, nrow(reps))
+  if ("DroppedRaters" %in% names(reps)) {
+    drop_st <- ifelse(reps$DroppedRaters > 0, "present", "none")
+  } else {
+    drop_st[which(reps$ObservedRaters == reps$RatersPlanned)] <- "none"
+    if (is.null(simulation$settings$bn_risk) && isTRUE(simulation$settings$cell_missing == 0)) {
+      drop_st <- ifelse(reps$ObservedRaters < reps$RatersPlanned, "present", "none")
+    }
+  }
   planned_cells <- ov$RatingCells[m_idx]
-  obs_cells <- ifelse(is.na(reps$ObservedRatingCells), planned_cells, reps$ObservedRatingCells)
-  loss_frac <- 1 - obs_cells / pmax(1L, planned_cells)
-  loss_st <- ifelse(loss_frac > 0.05, "elevated", "low")
-
-  obs_comp <- ifelse(is.na(reps$ObservedComponents), ov$Components[m_idx], reps$ObservedComponents)
-  conn_st <- ifelse(obs_comp == 1L & obs_cells > 0L, "connected", "disconnected")
-
-  miss_step <- ifelse(is.na(reps$MissingStepCategories), 0L, reps$MissingStepCategories)
-  step_st <- ifelse(miss_step == 0L & obs_cells > 0L, "supported", "missing_category")
-
-  ready_st <- ifelse(!is.na(reps$Usable) & reps$Usable, "ready", "not_ready")
+  loss_st <- ifelse(1 - obs_cells / planned_cells > 0.05, "elevated", "low")
+  conn_st <- ifelse(reps$ObservedComponents == 1L & obs_cells > 0, "connected", "disconnected")
+  step_st <- ifelse(reps$MissingStepCategories == 0L & obs_cells > 0L, "supported", "missing_category")
+  ready_st <- ifelse(!observed, NA_character_,
+                     ifelse(!is.na(reps$Usable) & reps$Usable, "ready", "not_ready"))
   if (!is.null(min_person_r2) || !is.null(max_rater_rmse)) {
-    r2_vec <- if ("PersonR2" %in% names(reps)) {
-      ifelse(is.finite(reps$PersonR2), reps$PersonR2, reps$PartialPersonR2)
-    } else rep(NA_real_, nrow(reps))
+    r2_vec <- if ("PersonR2" %in% names(reps)) reps$PersonR2 else rep(NA_real_, nrow(reps))
     ok_r2 <- if (is.null(min_person_r2)) rep(TRUE, nrow(reps)) else (is.finite(r2_vec) & r2_vec >= min_person_r2)
     ok_rr <- if (is.null(max_rater_rmse)) {
       rep(TRUE, nrow(reps))
@@ -513,6 +550,49 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
     stringsAsFactors = FALSE
   )
 
+  base <- if ("BaseDesign" %in% names(reps)) reps$BaseDesign else reps$Design
+  first <- !duplicated(data.frame(base, replicate = reps$Replicate))
+  data_rows <- first & observed
+  outcome_nodes <- c("CalibrationReady", "TargetPrecisionMet")
+  estimator <- if ("Estimator" %in% names(reps)) reps$Estimator else rep(simulation$settings$method[1L], nrow(reps))
+  methods <- unique(estimator)
+  if ("Estimator" %in% names(bn_risk$nodes)) {
+    if (!all(methods %in% bn_risk$nodes$Estimator$states)) {
+      stop("Estimator states in the supplied prior do not cover the fitted methods.", call. = FALSE)
+    }
+    emp_df$Estimator <- estimator
+  } else if (length(methods) > 1L) {
+    # Condition fit outcomes on method; the inputs and operational events
+    # are common to all estimators fitted to the same generated ratings.
+    bn_risk$nodes$Estimator <- list(states = methods, parents = character())
+    bn_risk$cpts$Estimator <- array(rep(1 / length(methods), length(methods)),
+                                    dimnames = list(Estimator = methods), dim = length(methods))
+    emp_df$Estimator <- estimator
+    for (nd in outcome_nodes) {
+      prior <- bn_risk$cpts[[nd]]
+      bn_risk$nodes[[nd]]$parents <- c(bn_risk$nodes[[nd]]$parents, "Estimator")
+      bn_risk$cpts[[nd]] <- array(rep(prior, length(methods)), dim = c(dim(prior), length(methods)),
+                                 dimnames = c(dimnames(prior), list(Estimator = methods)))
+    }
+    bn_risk$edges <- rbind(bn_risk$edges, data.frame(from = "Estimator", to = outcome_nodes))
+  }
+  panel_counts <- list()
+  if (isTRUE(bn_risk$fitted)) bn_risk$params$panel_dropout_cpt <- TRUE
+  if (!isTRUE(bn_risk$params$panel_dropout_cpt)) {
+    profiles <- lapply(simulation$comparison$audits, function(a) {
+      panel_dropout_profile(a$raters$Essays, w_lim, bn_risk$params$dropout_rates)
+    })
+    keys <- vapply(profiles, `[[`, character(1), "key")[reps$Design]
+    probabilities <- vapply(profiles, `[[`, numeric(1), "probability")[reps$Design]
+    for (k in unique(keys[data_rows])) {
+      panel_counts[[k]] <- tabulate(match(drop_st[data_rows & keys == k], c("none", "present")), 2L)
+    }
+    for (w in unique(workload_st[data_rows])) {
+      p <- mean(probabilities[data_rows & workload_st == w])
+      bn_risk$cpts$RaterDropout[, w] <- c(1 - p, p)
+    }
+  }
+
   updated_cpts <- bn_risk$cpts
   counts_store <- list()
 
@@ -520,8 +600,10 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
     st <- bn_risk$nodes[[nd]]$states
     pa <- bn_risk$nodes[[nd]]$parents
     prior_arr <- bn_risk$cpts[[nd]]
+    rows <- if (nd %in% c(outcome_nodes, "Estimator")) observed else data_rows
+    rows <- rows & stats::complete.cases(emp_df[c(nd, pa)])
     if (!length(pa)) {
-      cnt <- tabulate(match(emp_df[[nd]], st), length(st))
+      cnt <- tabulate(match(emp_df[[nd]][rows], st), length(st))
       post <- (prior_strength * as.numeric(prior_arr) + cnt)
       post <- post / sum(post)
       updated_cpts[[nd]] <- array(post, dim = length(st), dimnames = dimnames(prior_arr))
@@ -533,8 +615,8 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
       cnt_mat <- matrix(0L, nrow = length(st), ncol = nrow(pa_grid))
       post_mat <- matrix(0, nrow = length(st), ncol = nrow(pa_grid))
       for (g in seq_len(nrow(pa_grid))) {
-        mask <- rep(TRUE, nrow(emp_df))
-        for (p_nm in pa) mask <- mask & (emp_df[[p_nm]] == pa_grid[[p_nm]][g])
+        mask <- rows
+        for (p_nm in pa) mask <- mask & (emp_df[[p_nm]] %in% pa_grid[[p_nm]][g])
         cnt <- if (any(mask)) tabulate(match(emp_df[[nd]][mask], st), length(st)) else integer(length(st))
         cnt_mat[, g] <- cnt
         col_post <- prior_strength * prior_mat[, g] + cnt
@@ -549,7 +631,9 @@ fit_bn_from_simulation <- function(simulation, bn_risk = bn_operational_risk(),
   out$cpts <- updated_cpts
   out$fitted <- TRUE
   out$empirical_counts <- counts_store
-  out$n_observations <- nrow(emp_df)
+  out$n_observations <- sum(data_rows)
+  out$panel_dropout_counts <- panel_counts
+  out$prior_strength <- prior_strength
   out
 }
 

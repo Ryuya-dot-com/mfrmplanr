@@ -8,7 +8,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
                                     bn_model = NULL, bn_risk = NULL,
                                     rater_panel = c("fixed", "random"),
                                     rater_mean = 0, rater_sd = NULL,
-                                    context_severity = NULL) {
+                                    context_severity = NULL, candidate_rows = NULL) {
   rater_panel <- match.arg(rater_panel)
   old_kind <- RNGkind()
   # R does not serialize the cached Box-Muller normal in .Random.seed.
@@ -32,8 +32,6 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
   rater_matrix <- if (rater_panel == "random") {
     matrix(NA_real_, length(raters), length(ids), dimnames = list(raters, NULL))
   } else NULL
-  scores <- matrix(0L, nrow(cells), length(ids))
-  observed <- matrix(TRUE, nrow(cells), length(ids))
   person_index <- match(cells$Person, people)
   rater_index <- match(cells$Rater, raters)
 
@@ -59,6 +57,29 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
     seq_len(nrow(cells)),
     (rater_index - 1L) * n_ctx + match(context_keys, context_levels)
   )
+  candidate_drift <- !is.null(candidate_rows) && !is.null(bn_model) &&
+    (bn_model$spec$workload_drift != 0 || bn_model$spec$fatigue_noise_sd > 0)
+  scores <- if (!candidate_drift) matrix(0L, nrow(cells), length(ids))
+  observed <- if (is.null(bn_risk)) matrix(TRUE, nrow(cells), length(ids))
+  union_mask <- is.null(candidate_rows)
+  if (union_mask) candidate_rows <- list(seq_len(nrow(cells)))
+  if (!is.null(bn_risk) || candidate_drift) {
+    queues <- lapply(candidate_rows, function(i) rating_queue(cells[i, , drop = FALSE], raters))
+  }
+  candidate_observed <- candidate_scores <- NULL
+  dropped <- matrix(0L, length(candidate_rows), length(ids))
+  if (!is.null(bn_risk)) {
+    probs <- lapply(queues, bn_loss_probabilities, bn_risk = bn_risk,
+                    cell_missing = cell_missing, rater_dropout = rater_dropout)
+    candidate_observed <- lapply(candidate_rows, function(i) matrix(TRUE, length(i), length(ids)))
+  }
+  if (candidate_drift) {
+    drift <- bn_model$spec$workload_drift
+    noise <- bn_model$spec$fatigue_noise_sd
+    loads <- lapply(queues, function(q) q$position / bn_model$spec$workload_reference)
+    bn_model$spec$workload_drift <- bn_model$spec$fatigue_noise_sd <- 0
+    candidate_scores <- lapply(candidate_rows, function(i) matrix(0L, length(i), length(ids)))
+  }
   previous <- 1L
   for (column in order(ids)) {
     # Advance only to requested streams; skipped replications are never fitted.
@@ -93,6 +114,11 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
         base_ability = ability[, column]
       )
       bn_offset <- bn_draw$cell_offset
+      if (candidate_drift) {
+        fatigue <- if (noise > 0) noise * stats::rnorm(nrow(cells)) else 0
+        drift_effect <- rep_len(fatigue - drift, nrow(cells))
+        shared_uniforms <- numeric(nrow(cells))
+      }
     }
 
     for (block in seq_len(length(raters) * n_ctx)) {
@@ -103,6 +129,10 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
       uniforms <- stats::runif(length(people))
       eta_rows <- ability[person_index[rows], column] - sev_col[rows]
       if (!is.null(bn_offset)) eta_rows <- eta_rows + bn_offset[rows]
+      if (candidate_drift) {
+        shared_uniforms[rows] <- uniforms[person_index[rows]]
+        next
+      }
       scores[rows, column] <- draw_rating_scale(
         eta_rows,
         steps[step_owner_keys[rows], , drop = FALSE],
@@ -110,17 +140,27 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
       ) + rating_min
     }
 
+    if (candidate_drift) {
+      eta <- ability[person_index, column] - sev_col + bn_offset
+      for (j in seq_along(candidate_rows)) {
+        i <- candidate_rows[[j]]
+        candidate_scores[[j]][, column] <- draw_rating_scale(
+          eta[i] + drift_effect[i] * loads[[j]], steps[step_owner_keys[i], , drop = FALSE],
+          shared_uniforms[i]) + rating_min
+      }
+    }
     if (!is.null(bn_risk)) {
       substream <- parallel::nextRNGSubStream(substream)
       assign(".Random.seed", substream, envir = .GlobalEnv)
-      observed[, column] <- draw_bn_missingness_mask(
-        bn_risk = bn_risk,
-        cells = cells,
-        people = people,
-        raters = raters,
-        base_cell_missing = cell_missing,
-        base_rater_dropout = rater_dropout
-      )
+      rater_uniforms <- stats::runif(length(raters))
+      cell_uniforms <- stats::runif(nrow(cells))
+      for (j in seq_along(candidate_rows)) {
+        present <- rater_uniforms >= probs[[j]]$drop
+        q <- queues[[j]]
+        dropped[j, column] <- sum(!present & q$loads > 0)
+        candidate_observed[[j]][, column] <- present[q$rater] &
+          cell_uniforms[candidate_rows[[j]]] >= probs[[j]]$cell
+      }
     } else if (cell_missing > 0 || rater_dropout > 0) {
       for (block in seq_len(length(raters) * n_ctx)) {
         substream <- parallel::nextRNGSubStream(substream)
@@ -133,11 +173,17 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
       assign(".Random.seed", substream, envir = .GlobalEnv)
       present <- stats::runif(length(raters)) >= rater_dropout
       observed[, column] <- observed[, column] & present[rater_index]
+      if (rater_dropout > 0) {
+        dropped[, column] <- vapply(candidate_rows, function(i) sum(!present[unique(rater_index[i])]), integer(1))
+      }
     }
   }
-  list(ability = ability, rater_matrix = rater_matrix,
+  if (union_mask && !is.null(bn_risk)) observed <- candidate_observed[[1L]]
+  list(candidate_observed = candidate_observed, candidate_scores = candidate_scores,
+       dropped = dropped, ability = ability, rater_matrix = rater_matrix,
        scores = scores, observed = observed,
        randomization = list(seed = seed, generator = "lecuyer_replication_substreams_v1",
+         candidate_workload = !union_mask,
          rng_kind = c("L'Ecuyer-CMRG", "Inversion", "Rejection"),
          initial = initial, replicate_ids = ids, replicate_streams = streams,
          people = people, raters = raters,

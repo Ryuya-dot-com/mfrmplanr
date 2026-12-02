@@ -38,3 +38,13 @@ stopifnot(s$PlannedPersonScores==9,s$AttemptedPersonScores==6,
           s$RaterReplicates==1,s$RaterUsableRate==.5,
           s$PersonReplicates==0,s$PartialPersonReplicates==1,
           is.na(s$PartialPersonMCSE))
+
+if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") >= "0.4.0") {
+  g <- create_candidate_grid(80, 6, topology = "spiral", raters_per_examinee = 2)
+  p <- make_planning_parameters(g, n_cat = 3)
+  partial <- simulate_rating_designs(g, p$thresholds, p$rater_severity, nsim = 20,
+    seed = 2026L, rating_min = p$rating_min, method = "MML", cell_missing = .35)
+  r <- summary(partial, type = "ranking", min_person_r2 = .2, min_usable_rate = NULL)
+  stopifnot(partial$summary$Usable == 0, partial$summary$MeanPartialPersonR2 > .2,
+            is.na(r$MeanPersonR2), r$Tier == "Shortfall")
+}

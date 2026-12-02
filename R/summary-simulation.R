@@ -81,17 +81,14 @@ rank_rating_designs <- function(object,
     sqrt(pmax(0, usable_planned_rate * (1 - usable_planned_rate)) / s$Planned),
     NA_real_
   )
-  use_full_r2 <- "MeanPersonR2" %in% names(s) && any(is.finite(s$MeanPersonR2))
-  r2_val <- if ("MeanPartialPersonR2" %in% names(s)) {
-    ifelse(is.finite(s$MeanPersonR2), s$MeanPersonR2, s$MeanPartialPersonR2)
-  } else rep(NA_real_, nrow(s))
-
-  runs <- object$replicates
-  r2_mcse <- vapply(s$Design, function(dn) {
-    sub <- runs[runs$Design == dn, , drop = FALSE]
-    col <- if ("PersonR2" %in% names(sub) && any(is.finite(sub$PersonR2))) sub$PersonR2 else sub$PartialPersonR2
-    mcse(col)
-  }, numeric(1))
+  interval <- vapply(seq_len(nrow(s)), function(i) {
+    if (s$Planned[i] == 0L) return(c(NA_real_, NA_real_))
+    as.numeric(stats::binom.test(s$Usable[i], s$Planned[i])$conf.int)
+  }, numeric(2))
+  r2_val <- if ("MeanPersonR2" %in% names(s)) s$MeanPersonR2 else rep(NA_real_, nrow(s))
+  r2_mcse <- if ("PersonR2MCSE" %in% names(s)) s$PersonR2MCSE else {
+    vapply(s$Design, function(d) mcse(object$replicates$PersonR2[object$replicates$Design == d]), numeric(1))
+  }
 
   rows <- lapply(seq_len(nrow(s)), function(i) {
     reasons <- character()
@@ -121,9 +118,8 @@ rank_rating_designs <- function(object,
       if (s$Planned[i] < 15L) {
         border_reasons <- c(border_reasons, "<15 reps")
       }
-      if (!is.null(min_usable_rate) && usable_planned_rate[i] < 1 &&
-          (!is.finite(usable_mcse[i]) || (usable_planned_rate[i] - 1.96 * usable_mcse[i] < min_usable_rate))) {
-        border_reasons <- c(border_reasons, "Usable MCSE")
+      if (!is.null(min_usable_rate) && interval[1L, i] < min_usable_rate) {
+        border_reasons <- c(border_reasons, "Usable 95% interval")
       }
       if (!is.null(min_person_r2) &&
           (!is.finite(r2_mcse[i]) || (r2_val[i] - 1.96 * r2_mcse[i] < min_person_r2))) {
@@ -148,7 +144,7 @@ rank_rating_designs <- function(object,
     decision_txt <- if (!pass) {
       paste(reasons, collapse = "; ")
     } else if (tier == "Borderline") {
-      paste0("Pass (Borderline: ", paste(border_reasons, collapse = ", "), ")")
+      paste0("Borderline (", paste(border_reasons, collapse = ", "), ")")
     } else {
       "Pass"
     }
@@ -165,6 +161,7 @@ rank_rating_designs <- function(object,
       PlannedReplicates = s$Planned[i],
       UsableRate = usable_planned_rate[i],
       UsableMCSE = usable_mcse[i],
+      UsableLower = interval[1L, i], UsableUpper = interval[2L, i],
       MeanPersonR2 = r2_val[i],
       PersonR2MCSE = r2_mcse[i],
       MeanPersonRMSE = s$MeanPersonRMSE[i],

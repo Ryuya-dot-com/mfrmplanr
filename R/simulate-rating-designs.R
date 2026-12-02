@@ -244,6 +244,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     stop("Simulation requires 'mfrmr' version 0.4.0 or later.", call. = FALSE)
   }
 
+  candidate_observed <- candidate_scores <- dropped <- NULL
   randomization <- NULL
   rng_initial <- NULL
   rater_matrix <- NULL
@@ -296,12 +297,15 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         step_owner_keys = step_owner_keys,
         bn_model = bn_model, bn_risk = bn_risk,
         rater_panel = rater_panel, rater_mean = rater_mean_gen,
-        rater_sd = rater_sd_gen, context_severity = ctx_only_severity
+        rater_sd = rater_sd_gen, context_severity = ctx_only_severity, candidate_rows = cell_index
       )
       ability <- generated$ability
       rater_matrix <- generated$rater_matrix
       scores <- generated$scores
       observed <- generated$observed
+      candidate_observed <- generated$candidate_observed
+      candidate_scores <- generated$candidate_scores
+      dropped <- generated$dropped
       randomization <- generated$randomization
       rm(generated)
     } else {
@@ -429,7 +433,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     results <- data.frame(
       Design = name, Replicate = replicate_ids,
       ObservedRatingCells = NA_integer_, ObservedPersons = NA_integer_,
-      ObservedRaters = NA_integer_, ObservedComponents = NA_integer_,
+      DroppedRaters = NA_integer_, ObservedRaters = NA_integer_, ObservedComponents = NA_integer_,
       Attempted = elig_j, Converged = NA, Iterations = NA_integer_,
       InferenceReady = NA, MissingCategories = NA_integer_,
       MissingStepCategories = NA_integer_, ScoreMethod = score_method_i,
@@ -522,8 +526,9 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
                   scores = saved_scores, diagnostics = diagnostics))
     }
 
-    design_scores <- scores[cell_index[[j]], , drop = FALSE]
-    design_observed <- observed[cell_index[[j]], , drop = FALSE]
+    design_scores <- if (is.null(candidate_scores)) scores[cell_index[[j]], , drop = FALSE] else candidate_scores[[j]]
+    design_observed <- if (is.null(candidate_observed)) observed[cell_index[[j]], , drop = FALSE] else candidate_observed[[j]]
+    results$DroppedRaters <- if (is.null(dropped)) 0L else dropped[j, ]
 
     pop_formula_arg <- if (method_i == "MML" && pop_mode_i %in% c("estimate", "estimate_mean")) ~ 1 else NULL
     pop_sd_arg <- if (method_i == "MML" && pop_mode_i %in% c("fixed_standard_normal", "estimate_mean")) 1 else NULL
@@ -640,6 +645,15 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
           results$FixedPopulationMatchesTruth[i] <- is.finite(shift_i) &&
             abs(ability_mean - shift_i) < 1e-10 && abs(ability_sd - 1) < 1e-10
         }
+        results$MissingCategories[i] <- n_steps + 1L - length(unique(design_scores[obs, i]))
+        results$MissingStepCategories[i] <- if (shared_steps) {
+          results$MissingCategories[i]
+        } else {
+          step_lvls <- sort(unique(design[[resolved_step_facet]]), method = "radix")
+          sum(vapply(step_lvls, function(id) {
+            n_steps + 1L - length(unique(design_scores[obs & design[[resolved_step_facet]] == id, i]))
+          }, integer(1)))
+        }
         if (inherits(fit, "mfrmplanr_design_error")) {
           results$Attempted[i] <- FALSE
           results$Status[i] <- conditionMessage(fit)
@@ -654,15 +668,6 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
             if (keep_scores) saved_scores$FairStatus[ix[person_observed]] <- conditionMessage(fit)
           }
           next
-        }
-        results$MissingCategories[i] <- n_steps + 1L - length(unique(design_scores[obs, i]))
-        results$MissingStepCategories[i] <- if (shared_steps) {
-          results$MissingCategories[i]
-        } else {
-          step_lvls <- sort(unique(design[[resolved_step_facet]]), method = "radix")
-          sum(vapply(step_lvls, function(id) {
-            n_steps + 1L - length(unique(design_scores[obs & design[[resolved_step_facet]] == id, i]))
-          }, integer(1)))
         }
         results$Usable[i] <- FALSE
         results$RaterUsable[i] <- FALSE

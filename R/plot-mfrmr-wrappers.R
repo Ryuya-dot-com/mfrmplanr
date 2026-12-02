@@ -285,6 +285,9 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
       ctx_levels <- do.call(paste, c(ctx_df, list(sep = "\r")))
       ctx_keys <- do.call(paste, c(combined[context_facets], list(sep = "\r")))
     }
+    levels_map <- lapply(combined, unique)
+    key_fn <- function(df) do.call(paste, Map(match, df, levels_map))
+    idx <- match(key_fn(d), key_fn(combined))
     gen <- simulation_stream_draws(
       combined, people, all_raters, criteria_sorted,
       ids = replicate, seed = seed_use,
@@ -297,14 +300,14 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
       rater_panel = if (is.null(st$rater_panel)) "fixed" else st$rater_panel,
       rater_mean = if (is.null(st$rater_mean)) 0 else st$rater_mean,
       rater_sd = st$rater_sd,
+      candidate_rows = if (isTRUE(simulation$randomization$candidate_workload)) list(idx) else NULL,
       context_severity = ctx_only_sev
     )
-    levels_map <- lapply(combined, unique)
-    key_fn <- function(df) do.call(paste, Map(match, df, levels_map))
-    idx <- match(key_fn(d), key_fn(combined))
-    obs <- gen$observed[idx, 1L]
+    obs <- if (isTRUE(simulation$randomization$candidate_workload) && !is.null(gen$candidate_observed)) {
+      gen$candidate_observed[[1L]][, 1L]
+    } else gen$observed[idx, 1L]
     dat <- d[obs, , drop = FALSE]
-    dat$Score <- gen$scores[idx[obs], 1L]
+    dat$Score <- if (is.null(gen$candidate_scores)) gen$scores[idx[obs], 1L] else gen$candidate_scores[[1L]][obs, 1L]
   } else if (!is.null(simulation$provenance$rng_initial)) {
     old_kind <- RNGkind()
     had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)

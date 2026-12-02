@@ -67,8 +67,8 @@ cumulative rater severity drift and observation noise.}
 \item{ability_sd}{Generating examinee ability SD.}
 \item{dropout_rates, cell_loss_rates}{Workload-indexed probabilities of rater
 dropout and concentrated cell missingness.}
-\item{workload_limit}{Reference workload ceiling per rater.}
-\item{custom_cpts}{Optional named list overriding node conditional probability tables.}
+\item{workload_limit}{Reference number of assigned examinees per rater for determining low, moderate and high workload. This is separate from a design feasibility budget.}
+\item{custom_cpts}{Optional named list overriding node conditional probability tables. Each conditional column must contain finite probabilities summing to one. Supplied state labels must follow the network order. A custom RaterDropout table specifies panel-event probabilities.}
 \item{comparison}{An \code{mfrmplanr_designs} object.}
 \item{bn_risk}{An \code{mfrmplanr_bn_risk} object.}
 \item{target_cells_per_rater}{Reference rating count per rater for sample support.}
@@ -84,6 +84,21 @@ when \code{min_person_r2} and \code{max_rater_rmse} are omitted.}
 \item{y, ...}{Unused plotting/printing arguments.}
 \item{palette, base_size, interactive}{Plot styling and optional \pkg{plotly} output.}
 \item{row.names}{Whether to display row names.}
+}
+\details{
+For a supplied design the RaterDropout event means at least one assigned rater
+drops out. With independent rater probabilities \eqn{p_r} from their actual
+workloads, the prior is \eqn{1-\prod_r(1-p_r)}. Without a design the default
+prior uses one reference rater. An observed rater with all cells lost through
+cell missingness does not count as a whole-rater dropout. The remaining default
+conditional tables are heuristic priors.
+Empirical updates count observed operational events once per candidate and
+replication. Unknown states and unknown parents do not contribute to that
+conditional table. The panel forecast uses dropout counts from matching
+workload profiles. Multi-method results additionally condition calibration and
+precision on the Estimator node. Use \code{evidence = list(Estimator = "MML")}
+to inspect one method. Without estimator evidence, a base design averages over
+methods. By default fitting uses the generating risk model when one was supplied.
 }
 \value{
 \code{bn_generating_model()} returns an \code{mfrmplanr_bn_generator} object;

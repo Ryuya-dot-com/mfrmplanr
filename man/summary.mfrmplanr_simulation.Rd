@@ -21,7 +21,9 @@ goals.}
 \item{...}{Additional arguments. Passed to data-frame printing by print;
 for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
 For precision: targets, metric and tolerance, described below.
-Other summary modes reject additional arguments.}
+For ranking: \code{min_usable_rate} (default 0.90), \code{min_person_r2},
+\code{max_person_rmse}, \code{max_rater_rmse} and \code{max_fair_rmse}.
+Use NULL to omit a threshold. Other summary modes reject additional arguments.}
 \item{row.names}{Whether print displays row names.}
 }
 \details{
@@ -61,6 +63,17 @@ fitted location origin when candidate rater panels differ.
 Older results can expose the overview and target summary when their stored
 columns suffice. Missing structured conditions/specification or denominator
 columns cause an explicit error rather than reconstructing unrecorded facts.
+}
+\section{Design ranking}{
+Ranking uses all planned replications as the denominator of \code{UsableRate}
+and its two-sided exact 95\% binomial interval (\code{UsableLower}, \code{UsableUpper}).
+The overview reports the corresponding interval among attempted fits.
+Person squared correlations use only replications with scores for every planned person.
+If none are available, a requested person correlation target fails.
+\code{Pass} is a logical indicator for meeting point targets. Use \code{Tier == "Pass"}
+for a recommendation: it also requires at least 15 planned replications and
+clearance of each requested target by its interval. Precision intervals are
+pointwise Monte Carlo intervals (mean plus or minus 1.96 MCSE).
 }
 \section{Changing decision thresholds}{
 Run simulation with \code{keep_scores = TRUE}, then use

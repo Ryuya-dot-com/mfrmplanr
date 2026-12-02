@@ -137,7 +137,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   rater severity, criterion difficulty, and threshold \eqn{k} (specific to the criterion for PCM). Rater and
   criterion effects are held fixed. Each replication draws new normally
   distributed examinee abilities. Ratings are conditionally independent, and
-  an identical rating cell in two candidates gets the same draw. Set the R
+  shared rating cells use common random draws. Workload-dependent drift, dropout and fatigue use the assignments and queue positions of each candidate, so shared cells can have different scores or retention under these options. Set the R
   random seed before calling this function for a reproducible comparison.
 
   By default connected designs with complete rubrics are attempted.
@@ -145,7 +145,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   require the explicit known-rater calibration option; without it they are
   unattempted. Budget checks
   are available from \code{comparison} and do not stop a simulation. Fits
-  use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.3.2 or later, with
+  use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.4.0 or later, with
   the requested calibration and scoring methods. Generating values are not passed to the estimator except for explicitly
   supplied known rater anchors.
 
@@ -202,7 +202,7 @@ planned counts, minimum and maximum raters per essay, generating and fitted
 models, scoring and population methods, and fixed-panel/missingness
 assumptions. With stochastic loss, the conditions table leaves
 \code{ObservedRatingCells} as NA; actual observed counts are recorded for
-each replication in \code{replicates}. Assignment source
+each replication in \code{replicates}. \code{DroppedRaters} records simulated whole-rater dropout separately from individual rating loss. Assignment source
 is recorded as supplied design: a construction algorithm is not inferred
 from a candidate's name. The actual assignments remain in \code{comparison}.
 

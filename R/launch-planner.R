@@ -255,7 +255,8 @@ planner_format_kable <- function(ranking_df) {
     Plan = ranking_df$BaseDesign,
     Estimator = ranking_df$Estimator,
     RatingsPerRaterCol = sprintf("%d (%.0f)", ranking_df$RatingCells, ranking_df$RatingsPerRater),
-    Usable = fmt_pct(ranking_df$UsableRate),
+    Usable = sprintf("%s [%s, %s]", fmt_pct(ranking_df$UsableRate),
+                     fmt_pct(ranking_df$UsableLower), fmt_pct(ranking_df$UsableUpper)),
     PersonR2Col = fmt_val_se(ranking_df$MeanPersonR2, r2_se, 3),
     `Person RMSE` = fmt_val_se(ranking_df$MeanPersonRMSE, p_se, 3),
     `Rater RMSE` = fmt_val_se(ranking_df$MeanRaterRMSE, r_se, 3),
@@ -265,6 +266,7 @@ planner_format_kable <- function(ranking_df) {
     stringsAsFactors = FALSE
   )
   names(disp)[3L] <- "Ratings (Per Rater)"
+  names(disp)[4L] <- "Usable [95% CI]"
   names(disp)[5L] <- paste0("Person r", "\u00b2", " (\u00b1MCSE)")
   names(disp)[7L] <- "Rater RMSE (\u00b1MCSE)"
 
@@ -309,7 +311,7 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
     MeanRaterRMSE = "Rater severity RMSE (logits, +/- 1.96 MCSE)",
     MeanPersonRMSE = "Person ability RMSE (logits, +/- 1.96 MCSE)",
     MeanScaleRatio = "Structural scale ratio (1.0 = unbiased, +/- 1.96 MCSE)",
-    UsableRate = "Usable calibration rate (+/- 1.96 MCSE)"
+    UsableRate = "Usable calibration rate (exact 95% interval)"
   )
   sec_ref <- switch(
     secondary_metric,
@@ -346,7 +348,14 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
   r2_hi <- pmin(1, df$MeanPersonR2 + 1.96 * r2_se)
   sec_val <- df[[secondary_metric]]
   sec_lo <- pmax(0, sec_val - 1.96 * sec_se)
-  sec_hi <- if (secondary_metric == "UsableRate") pmin(1, sec_val + 1.96 * sec_se) else sec_val + 1.96 * sec_se
+  sec_hi <- sec_val + 1.96 * sec_se
+  sec_tip <- mk_tip(secondary_metric, sec_val, sec_se)
+  if (secondary_metric == "UsableRate") {
+    sec_lo <- df$UsableLower
+    sec_hi <- df$UsableUpper
+    sec_tip <- sprintf("%s (%s): %.1f%% usable [%.1f%%, %.1f%%]", df$BaseDesign, df$Estimator,
+                       100 * sec_val, 100 * sec_lo, 100 * sec_hi)
+  }
 
   long_df <- rbind(
     data.frame(
@@ -368,7 +377,7 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
       Lower = sec_lo,
       Upper = sec_hi,
       Target = sec_ref,
-      Tooltip = mk_tip(secondary_metric, sec_val, sec_se),
+      Tooltip = sec_tip,
       stringsAsFactors = FALSE
     )
   )
@@ -510,8 +519,8 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     "print(ranking)",
     "",
     "# Export recommended rating assignment roster for field scoring",
-    "best_plan <- ranking$BaseDesign[1L]",
-    "# write.csv(comparison$designs[[best_plan]], 'rating_assignment_roster.csv', row.names = FALSE)",
+    "best_plan <- head(ranking$BaseDesign[ranking$Tier == 'Pass'], 1L)",
+    "# if (length(best_plan)) write.csv(comparison$designs[[best_plan]], 'rating_assignment_roster.csv', row.names = FALSE)",
     "",
     "# Posterior Bayesian network update & mfrmr 0.4.0 diagnostic wrappers",
     sprintf(

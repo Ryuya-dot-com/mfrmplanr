@@ -1,5 +1,8 @@
 # mfrmplanr 0.2.0
 
+* Design recommendations now use exact 95% usability intervals and all-person recovery. Changing a decision target updates the saved results and plots. Exported scripts select only confirmed passing plans.
+* Operational risk uses each candidate's rater loads, shares random draws across estimators, and counts observed panel events once. Posterior precision and readiness are estimator-specific. The interactive planner checks assignment size before allocation.
+
 * Upgraded estimation and diagnostic integration to `mfrmr (>= 0.4.0)`:
   * Added MML population modes `"fixed_standard_normal"` (`population_sd = 1`),
     `"estimate"` (joint mean and SD estimation), and `"estimate_mean"` (estimated

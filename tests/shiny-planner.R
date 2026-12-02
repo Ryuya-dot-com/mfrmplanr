@@ -63,6 +63,13 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     stopifnot(inherits(exec_env$simulation, "mfrmplanr_simulation"),
               identical(exec_env$ranking$Decision, res$ranking$Decision))
 
+    stopifnot(!length(exec_env$best_plan))
+    session$setInputs(target_rel = .95)
+    stopifnot(identical(sim_res()$simulation, res$simulation),
+              all(sim_res()$ranking$Tier == "Shortfall"),
+              grepl("No candidate met", output$decisionBanner$html))
+    session$setInputs(bn_view_mode = "risk", bn_estimator = "JML")
+    stopifnot(active_evidence()$Estimator == "JML", nzchar(output$bnQueryTable))
     session$setInputs(methods = character(0), run_btn = 2L)
     stopifnot(grepl("Select at least one estimator", output$runStatus, fixed = TRUE),
               is.null(result()))
@@ -70,5 +77,17 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     stopifnot(identical(unique(sim_res()$ranking$Estimator), "JML"),
               !grepl("mml_population =", code_text(), fixed = TRUE),
               grepl("Simulation complete", output$runStatus, fixed = TRUE))
+    # The preview count matches the actual roster, including uneven anchor panels.
+    for (tp in c("spiral", "balanced", "crossed", "anchor")) {
+      session$setInputs(topology = tp, p_range = c(25, 35), n_rater = 5L, raters_per_person = 4L)
+      stopifnot(all(planned_cells() == current_comparison()$overview$RatingCells))
+    }
+    session$setInputs(topology = "spiral", p_range = c(30, 30), n_rater = 6L, raters_per_person = 2L,
+                      add_facet = 2L, ef_levels_1 = 8L, ef_levels_2 = 8L, ef_levels_3 = 8L)
+    stopifnot(planned_cells() == 30720, grepl("25,000", output$workloadPreview$html),
+              inherits(try(current_comparison(), silent = TRUE), "try-error"),
+              nzchar(code_text()))
+    session$setInputs(run_btn = 4L)
+    stopifnot(grepl("25,000", output$runStatus), is.null(result()))
   })
 }

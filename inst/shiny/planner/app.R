@@ -348,7 +348,7 @@ ui <- fluidPage(
           p(
             style = "color:#475569; font-size:0.88em;",
             tags$strong("3-Tier Decision Guide: "),
-            tags$strong("Pass"), " = clears all targets including 95% Monte Carlo uncertainty; ",
+            tags$strong("Pass"), " = clears all targets including the exact 95% binomial interval for usability and 95% Monte Carlo intervals for precision; ",
             tags$strong("Borderline"), " = point estimate passes, but 95% MC interval crosses a threshold (or < 15 reps — increase Replications to confirm); ",
             tags$strong("Scale Ratio"), " near 1.00 indicates unbiased logit scaling (> 1.10 signals small-sample JML expansion)."
           ),
@@ -416,6 +416,7 @@ ui <- fluidPage(
               selected = "none"
             ))
           ),
+          uiOutput("bnEstimatorUI"),
           p(
             style = "color:#475569; font-size:0.88em;",
             "In Operational Risk view, ", tags$code("MutualInfoTarget"),
@@ -596,7 +597,27 @@ server <- function(input, output, session) {
     mfrmplanr:::planner_p_candidates(input$p_range %||% c(30L, 90L), input$p_points %||% 3L)
   })
 
+  planned_cells <- reactive({
+    p <- as.double(current_p_vals())
+    r <- input$n_rater %||% 6L
+    k <- min(input$raters_per_person %||% 2L, r)
+    assignments <- switch(input$topology %||% "spiral",
+      crossed = p * r,
+      anchor = {
+        anchors <- pmin(input$anchor_persons %||% 6L, p)
+        remaining <- p - anchors
+        panel1 <- max(1L, floor(r / 2))
+        panel2 <- max(1L, r - panel1)
+        anchors * r + ceiling(remaining / 2) * min(k, panel1) +
+          floor(remaining / 2) * min(k, panel2)
+      },
+      p * k
+    )
+    assignments * prod(as.double(extra_facets_df()$levels))
+  })
+  limit_message <- "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use Reproducible R Code."
   current_comparison <- reactive({
+    validate(need(max(planned_cells()) <= 25000, limit_message))
     mfrmplanr:::planner_build_comparison(
       p_vals = current_p_vals(),
       n_rater = input$n_rater %||% 6L,
@@ -623,18 +644,16 @@ server <- function(input, output, session) {
   })
 
   output$workloadPreview <- renderUI({
-    comp <- current_comparison()
-    ov <- comp$overview
+    sizes <- planned_cells()
     ef <- extra_facets_df()
     fac_chain <- paste(c("Person", "Rater", ef$name), collapse = " x ")
-    tot_rng <- range(ov$RatingCells)
-    rat_rng <- range(round(ov$RatingCells / ov$Raters, 1))
-    tot_txt <- if (tot_rng[1] == tot_rng[2]) sprintf("%d", tot_rng[1]) else sprintf("%d-%d", tot_rng[1], tot_rng[2])
-    rat_txt <- if (rat_rng[1] == rat_rng[2]) sprintf("%.0f", rat_rng[1]) else sprintf("%.0f-%.0f", rat_rng[1], rat_rng[2])
-    cls <- if (max(ov$RatingCells) > 25000L) "workload-warn" else "workload-box"
-    warn_line <- if (max(ov$RatingCells) > 25000L) {
-      tags$div(tags$strong("Exceeds interactive limit (25,000 ratings/rep): "), "reduce facet levels or run via Reproducible R Code.")
-    } else NULL
+    tot_rng <- range(sizes)
+    rat_rng <- range(round(sizes / (input$n_rater %||% 6L), 1))
+    tot_txt <- paste(unique(format(tot_rng, scientific = FALSE, trim = TRUE)), collapse = "-")
+    rat_txt <- paste(unique(format(rat_rng, trim = TRUE)), collapse = "-")
+    over <- max(sizes) > 25000
+    cls <- if (over) "workload-warn" else "workload-box"
+    warn_line <- if (over) tags$div(tags$strong(limit_message))
 
     div(
       class = cls,
@@ -714,7 +733,16 @@ server <- function(input, output, session) {
   })
 
   result <- reactiveVal(NULL)
-  sim_res <- reactive(req(result()))
+  sim_res <- reactive({
+    res <- req(result())
+    t_rel <- input$target_rel %||% 0.80
+    t_rrmse <- input$target_rater_rmse %||% 0.20
+    res$ranking <- summary(res$simulation, type = "ranking", min_usable_rate = 0.90,
+                           min_person_r2 = t_rel, max_rater_rmse = t_rrmse)
+    res$bn_post <- fit_bn_from_simulation(res$simulation, min_person_r2 = t_rel,
+                                          max_rater_rmse = t_rrmse)
+    res
+  })
   running <- reactiveVal(FALSE)
   session$onFlushed(function() updateActionButton(session, "run_btn", disabled = FALSE), once = TRUE)
   run_status <- reactiveVal("")
@@ -729,12 +757,9 @@ server <- function(input, output, session) {
       updateActionButton(session, "run_btn", label = "Run Simulation", disabled = FALSE)
     }
     tryCatch({
+      if (max(planned_cells()) > 25000) stop(limit_message, call. = FALSE)
       comp <- current_comparison()
-      ov <- comp$overview
       if (!length(input$methods)) stop("Select at least one estimator.", call. = FALSE)
-      if (max(ov$RatingCells) > 25000L) {
-        stop("Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use script mode.", call. = FALSE)
-      }
       pr <- current_params()
       bn_gen <- mfrmplanr:::planner_make_bn_generator(
         comp,
@@ -744,8 +769,6 @@ server <- function(input, output, session) {
         include_baseline_dag = FALSE
       )
       bn_rsk <- if (isTRUE(input$use_bn_missingness)) bn_operational_risk() else NULL
-      t_rel <- input$target_rel %||% 0.80
-      t_rrmse <- input$target_rater_rmse %||% 0.20
 
       args <- list(
         comparison = comp,
@@ -775,19 +798,7 @@ server <- function(input, output, session) {
         if (session$isClosed()) return()
         tryCatch({
           sim <- do.call(simulate_rating_designs, args)
-          rk <- summary(
-            sim,
-            type = "ranking",
-            min_usable_rate = 0.90,
-            min_person_r2 = t_rel,
-            max_rater_rmse = t_rrmse
-          )
-          bn_post <- fit_bn_from_simulation(
-            sim,
-            min_person_r2 = t_rel,
-            max_rater_rmse = t_rrmse
-          )
-          result(list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen, base_comp = comp))
+          result(list(simulation = sim, bn_gen = bn_gen, base_comp = comp))
           running(FALSE)
           run_status("Simulation complete. Results are in Decision Summary.")
           updateTabsetPanel(session, "tabs", selected = "Decision Summary")
@@ -828,7 +839,7 @@ server <- function(input, output, session) {
       rec <- border_rows[1L, , drop = FALSE]
       div(
         class = "rec-border",
-        tags$strong("Lowest-workload candidate passes on point estimates, with borderline MCSE: "),
+        tags$strong("Lowest-workload candidate passes on point estimates, with borderline uncertainty: "),
         sprintf(
           "%s with %s (%d ratings; %.0f per rater) \u2014 %s. Increase Replications (e.g., >= 50) or sample size to confirm.",
           rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater, rec$Decision
@@ -932,8 +943,15 @@ server <- function(input, output, session) {
     )
   })
 
+  output$bnEstimatorUI <- renderUI({
+    if (identical(input$bn_view_mode, "generator") || is.null(result())) return(NULL)
+    methods <- result()$simulation$settings$method
+    if (length(methods) > 1L) selectInput("bn_estimator", "Estimator for risk forecast",
+      choices = c("Average across estimators" = "", methods), selected = "")
+  })
+
   active_evidence <- reactive({
-    switch(
+    evidence <- switch(
       input$bn_evidence_preset %||% "none",
       not_ready = list(CalibrationReady = "not_ready"),
       dropout   = list(RaterDropout = "present"),
@@ -941,6 +959,10 @@ server <- function(input, output, session) {
       met       = list(TargetPrecisionMet = "met"),
       list()
     )
+    method <- input$bn_estimator %||% ""
+    if (nzchar(method) && !is.null(result()) && length(result()$simulation$settings$method) > 1L &&
+        method %in% result()$simulation$settings$method) evidence$Estimator <- method
+    evidence
   })
 
   output$bnPlot <- renderPlot({
@@ -957,8 +979,9 @@ server <- function(input, output, session) {
       )
       return(plot(bn_g, palette = pal))
     }
-    bn_obj <- if (input$run_btn > 0L) sim_res()$bn_post else bn_operational_risk()
-    comp <- current_comparison()
+    res <- if (is.null(result())) NULL else sim_res()
+    bn_obj <- if (is.null(res)) bn_operational_risk() else res$bn_post
+    comp <- if (is.null(res)) current_comparison() else res$base_comp
     dsn <- input$preview_design %||% names(comp$designs)[1L]
     if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
     plot(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
@@ -980,8 +1003,9 @@ server <- function(input, output, session) {
       rownames(df) <- NULL
       return(df)
     }
-    bn_obj <- if (input$run_btn > 0L) sim_res()$bn_post else bn_operational_risk()
-    comp <- current_comparison()
+    res <- if (is.null(result())) NULL else sim_res()
+    bn_obj <- if (is.null(res)) bn_operational_risk() else res$bn_post
+    comp <- if (is.null(res)) current_comparison() else res$base_comp
     dsn <- input$preview_design %||% names(comp$designs)[1L]
     if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
     q <- query_bn_risk(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn)$table
