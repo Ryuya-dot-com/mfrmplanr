@@ -7,6 +7,11 @@ for (pkg in c("mfrmplanr", "mfrmr", "shiny", "ggplot2", "plotly", "knitr")) {
   }
 }
 
+# mfrmr is added after Shinylive resolves dependencies during export.
+# Declare its numerical backends so the browser bundle includes them.
+if (!requireNamespace("lpSolve", quietly = TRUE) || !requireNamespace("Matrix", quietly = TRUE)) {
+  stop("The planner requires the lpSolve and Matrix packages.", call. = FALSE)
+}
 library(shiny)
 library(ggplot2)
 library(plotly)
@@ -14,6 +19,16 @@ library(mfrmplanr)
 
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
 is_webr <- grepl("emscripten|wasm", paste(R.version$os, R.version$platform), ignore.case = TRUE)
+
+# Run model fits after the Shiny callback returns. In webR, fitting inside
+# the nested render/observer stack can stop the entire session.
+planner_plot <- function(fun, ...) {
+  args <- list(...)
+  if (!is_webr) return(do.call(fun, args))
+  promises::promise(function(resolve, reject) {
+    later::later(function() tryCatch(resolve(do.call(fun, args)), error = reject))
+  })
+}
 
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
@@ -30,6 +45,8 @@ default_facet_catalog <- list(
 )
 
 ui <- fluidPage(
+  # Load Plotly before the first asynchronous widget can render.
+  plotly::plot_ly()$dependencies,
   tags$head(tags$style(HTML("
     body { background-color: #fcfcfc; }
     .well { background-color: #ffffff; border: 1px solid #e3e6ea; box-shadow: none; }
@@ -283,8 +300,10 @@ ui <- fluidPage(
         )
       ),
 
-      actionButton("run_btn", "Run Simulation", class = "btn-primary",
-                   style = "width:100%; font-weight:600; margin-top:8px;")
+      actionButton("run_btn", "Run Simulation", class = "btn-primary", disabled = TRUE,
+                   onclick = "this.textContent = 'Running…'",
+                   style = "width:100%; font-weight:600; margin-top:8px;"),
+      div(role = "status", textOutput("runStatus"))
     ),
 
     mainPanel(
@@ -675,7 +694,7 @@ server <- function(input, output, session) {
 
     if (ptype %in% c("information", "ccc")) {
       pr <- current_params()
-      plot_design_information(
+      planner_plot(plot_design_information,
         comparison = comp,
         design = dsn,
         thresholds = pr$thresholds,
@@ -694,27 +713,41 @@ server <- function(input, output, session) {
     }
   })
 
-  sim_res <- eventReactive(input$run_btn, {
-    comp <- current_comparison()
-    ov <- comp$overview
-    validate(
-      need(length(input$methods) > 0L, "Select at least one estimator."),
-      need(max(ov$RatingCells) <= 25000L, "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use script mode.")
-    )
-    pr <- current_params()
-    bn_gen <- mfrmplanr:::planner_make_bn_generator(
-      comp,
-      subskill_chain_weight = input$subskill_chain %||% 0,
-      halo_sd = input$halo_sd %||% 0,
-      workload_drift = input$workload_drift %||% 0,
-      include_baseline_dag = FALSE
-    )
-    bn_rsk <- if (isTRUE(input$use_bn_missingness)) bn_operational_risk() else NULL
-    t_rel <- input$target_rel %||% 0.80
-    t_rrmse <- input$target_rater_rmse %||% 0.20
+  result <- reactiveVal(NULL)
+  sim_res <- reactive(req(result()))
+  running <- reactiveVal(FALSE)
+  session$onFlushed(function() updateActionButton(session, "run_btn", disabled = FALSE), once = TRUE)
+  run_status <- reactiveVal("")
+  output$runStatus <- renderText(run_status())
 
-    withProgress(message = "Running mfrmplanr + mfrmr 0.4.0 batch simulation...", value = 0.25, {
-      sim <- simulate_rating_designs(
+  observeEvent(input$run_btn, {
+    if (running()) return()
+    result(NULL)
+    failed <- function(e) {
+      running(FALSE)
+      run_status(paste("Simulation could not finish.", conditionMessage(e)))
+      updateActionButton(session, "run_btn", label = "Run Simulation", disabled = FALSE)
+    }
+    tryCatch({
+      comp <- current_comparison()
+      ov <- comp$overview
+      if (!length(input$methods)) stop("Select at least one estimator.", call. = FALSE)
+      if (max(ov$RatingCells) > 25000L) {
+        stop("Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use script mode.", call. = FALSE)
+      }
+      pr <- current_params()
+      bn_gen <- mfrmplanr:::planner_make_bn_generator(
+        comp,
+        subskill_chain_weight = input$subskill_chain %||% 0,
+        halo_sd = input$halo_sd %||% 0,
+        workload_drift = input$workload_drift %||% 0,
+        include_baseline_dag = FALSE
+      )
+      bn_rsk <- if (isTRUE(input$use_bn_missingness)) bn_operational_risk() else NULL
+      t_rel <- input$target_rel %||% 0.80
+      t_rrmse <- input$target_rater_rmse %||% 0.20
+
+      args <- list(
         comparison = comp,
         thresholds = pr$thresholds,
         rater_severity = pr$rater_severity,
@@ -727,34 +760,42 @@ server <- function(input, output, session) {
         threads = if (is_webr) 1L else as.integer(input$threads %||% 2L),
         model = input$model %||% "RSM",
         method = input$methods,
-        mml_population = input$mml_population %||% "estimate",
         rater_panel = input$rater_panel %||% "fixed",
         seed = as.integer(input$seed %||% 2026L),
         keep_scores = TRUE,
         bn_model = bn_gen,
         bn_risk = bn_rsk
       )
-      setProgress(value = 0.85, detail = "Ranking plans and updating Bayesian network CPTs...")
-      rk <- summary(
-        sim,
-        type = "ranking",
-        min_usable_rate = 0.90,
-        min_person_r2 = t_rel,
-        max_rater_rmse = t_rrmse
-      )
-      bn_post <- fit_bn_from_simulation(
-        sim,
-        min_person_r2 = t_rel,
-        max_rater_rmse = t_rrmse
-      )
-      list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen, base_comp = comp)
-    })
-  })
+      if ("MML" %in% args$method) args$mml_population <- input$mml_population %||% "estimate"
 
-  # Auto-focus Decision Summary when simulation completes
-  observeEvent(sim_res(), {
-    updateTabsetPanel(session, "tabs", selected = "Decision Summary")
-    showNotification("Simulation complete — ranked plans and +/- MCSE intervals updated.", type = "message", duration = 3.5)
+      running(TRUE)
+      run_status("Simulation running…")
+      updateActionButton(session, "run_btn", label = "Running…", disabled = TRUE)
+      run <- function() {
+        if (session$isClosed()) return()
+        tryCatch({
+          sim <- do.call(simulate_rating_designs, args)
+          rk <- summary(
+            sim,
+            type = "ranking",
+            min_usable_rate = 0.90,
+            min_person_r2 = t_rel,
+            max_rater_rmse = t_rrmse
+          )
+          bn_post <- fit_bn_from_simulation(
+            sim,
+            min_person_r2 = t_rel,
+            max_rater_rmse = t_rrmse
+          )
+          result(list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen, base_comp = comp))
+          running(FALSE)
+          run_status("Simulation complete. Results are in Decision Summary.")
+          updateTabsetPanel(session, "tabs", selected = "Decision Summary")
+          updateActionButton(session, "run_btn", label = "Run Simulation", disabled = FALSE)
+        }, error = failed)
+      }
+      if (is_webr) later::later(run) else run()
+    }, error = failed)
   })
 
   output$decisionBanner <- renderUI({
@@ -881,7 +922,7 @@ server <- function(input, output, session) {
     sim <- sim_res()$simulation
     dsn <- input$rep_design %||% sim$summary$Design[1L]
     if (!dsn %in% names(sim$comparison$designs)) dsn <- names(sim$comparison$designs)[1L]
-    plot_representative_fit(
+    planner_plot(plot_representative_fit,
       sim,
       design = dsn,
       replicate = 1L,

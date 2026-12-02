@@ -62,5 +62,13 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     eval(parsed, envir = exec_env)
     stopifnot(inherits(exec_env$simulation, "mfrmplanr_simulation"),
               identical(exec_env$ranking$Decision, res$ranking$Decision))
+
+    session$setInputs(methods = character(0), run_btn = 2L)
+    stopifnot(grepl("Select at least one estimator", output$runStatus, fixed = TRUE),
+              is.null(result()))
+    session$setInputs(methods = "JML", run_btn = 3L)
+    stopifnot(identical(unique(sim_res()$ranking$Estimator), "JML"),
+              !grepl("mml_population =", code_text(), fixed = TRUE),
+              grepl("Simulation complete", output$runStatus, fixed = TRUE))
   })
 }

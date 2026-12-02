@@ -17,7 +17,8 @@ License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1)
 Imports: grDevices, graphics, grid, parallel, stats, utils
-Suggests: mfrmr (>= 0.4.0), ggplot2 (>= 3.5.0), shiny, plotly, knitr, kableExtra
+Suggests: mfrmr (>= 0.4.0), ggplot2 (>= 3.5.0), shiny (>= 1.10.0), plotly,
+    knitr, kableExtra, later, promises, lpSolve, Matrix
 Enhances: bnlearn
 Remotes: Ryuya-dot-com/mfrmr
 URL: https://ryuya-dot-com.github.io/mfrmplanr/,

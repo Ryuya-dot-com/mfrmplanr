@@ -496,10 +496,11 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     ),
     "",
     sprintf(
-      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_sd = %.2f,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n  mml_population = '%s',\n  rater_panel = '%s',\n  seed = %dL,\n  keep_scores = TRUE,\n  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
+      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_sd = %.2f,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n%s  rater_panel = '%s',\n  seed = %dL,\n  keep_scores = TRUE,\n  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
       as.integer(reps), sd_person, model,
       paste(sprintf("'%s'", methods), collapse = ", "),
-      mml_population, rater_panel, as.integer(seed)
+      if ("MML" %in% methods) sprintf("  mml_population = '%s',\n", mml_population) else "",
+      rater_panel, as.integer(seed)
     ),
     "",
     sprintf(
