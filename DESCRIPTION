@@ -1,19 +1,24 @@
 Package: mfrmplanr
-Title: Rating Assignment Planning for Many-Facet Measurement
-Version: 0.1.0
+Title: Rating Assignment and Sample-Size Planning for Many-Facet Measurement
+Version: 0.2.0
 Authors@R:
     person("Ryuya", "Komuro", , "ryuya.komuro.c4@tohoku.ac.jp",
            role = c("aut", "cre", "cph"))
-Description: Creates and compares candidate scoring assignments for an ordinal rubric before
-    ratings are collected. Summarizes planned rating cells, rater workloads,
-    and examinee overlap. Simulates ratings under a many-facet rating scale
-    or partial credit model and uses 'mfrmr' to compare calibration readiness
-    and scoring error. The measurement models are described by Linacre (1989)
+Description: Creates, audits, and compares candidate scoring assignments across
+    two or more facets before ratings are collected. Summarizes planned rating
+    cells, rater workloads, examinee overlap, algebraic connectivity, and
+    operational risk cascades via Bayesian networks. Simulates ratings under
+    many-facet rating scale or partial credit models (including subskill and
+    halo graphical dependencies) and uses 'mfrmr' to compare calibration
+    readiness, scoring precision, cut-score decisions, and interactive Shiny
+    workflows. The measurement models are described by Linacre (1989)
     <ISBN:0-941938-02-6> and Masters (1982) <doi:10.1007/BF02296272>.
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1)
-Imports: parallel, stats, utils
-Suggests: mfrmr (>= 0.3.2), ggplot2
+Imports: grDevices, graphics, grid, parallel, stats, utils
+Suggests: mfrmr (>= 0.4.0), ggplot2 (>= 3.5.0), shiny, plotly, knitr, kableExtra
+Enhances: bnlearn
+Remotes: Ryuya-dot-com/mfrmr
 URL: https://github.com/Ryuya-dot-com/mfrmplanr
 BugReports: https://github.com/Ryuya-dot-com/mfrmplanr/issues

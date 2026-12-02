@@ -1,58 +1,69 @@
 \name{create_rating_design}
 \alias{create_rating_design}
-\title{Create a Balanced Rating Assignment}
+\alias{create_candidate_grid}
+\title{Create Balanced, Spiral, Anchor, or Multi-Facet Rating Assignments}
 \description{
-Creates a complete-rubric assignment from panel sizes and workload constraints,
-with optional connectivity through shared examinees.
+Creates complete-rubric scoring assignments across two or more facets from panel
+sizes, rater-linking topologies, and workload constraints, or expands candidate
+sample-size and linking grids for side-by-side comparison.
 }
 \usage{
-create_rating_design(n_examinees, n_raters, criteria,
+create_rating_design(n_examinees, n_raters, criteria = NULL,
                      raters_per_examinee = 2L,
                      max_essays_per_rater = NULL,
-                     budget = NULL, connected = TRUE)
+                     budget = NULL, connected = TRUE,
+                     extra_facets = NULL,
+                     topology = c("balanced", "spiral", "anchor", "crossed"),
+                     anchor_examinees = NULL)
+
+create_candidate_grid(n_examinees, n_raters, criteria = NULL,
+                      extra_facets = NULL,
+                      topology = c("spiral", "balanced", "anchor", "crossed"),
+                      raters_per_examinee = 2L,
+                      anchor_examinees = 6L,
+                      budget = NULL,
+                      max_essays_per_rater = NULL,
+                      connected = NULL,
+                      network = TRUE,
+                      rater_panels = NULL)
 }
 \arguments{
-\item{n_examinees, n_raters}{Positive whole numbers. Every requested examinee
-and rater must receive an assignment. One examinee represents one essay or performance.}
-\item{criteria}{Unique nonblank character IDs for the rubric criteria.}
-\item{raters_per_examinee}{Positive whole number of distinct raters per examinee.}
+\item{n_examinees, n_raters}{Positive whole numbers (scalar for
+\code{create_rating_design()}; integer vector allowed for
+\code{create_candidate_grid()}).}
+\item{criteria}{Optional unique nonblank character IDs for rubric criteria.
+Leave \code{NULL} for a holistic 2-facet (\code{Person} by \code{Rater}) design
+or when specifying custom facets in \code{extra_facets}.}
+\item{raters_per_examinee}{Positive whole number(s) of distinct raters per examinee.}
 \item{max_essays_per_rater}{Optional nonnegative whole-number limit on distinct
 examinees assigned to each rater.}
-\item{budget}{Optional nonnegative whole-number limit on rating cells, not money.}
-\item{connected}{Require a connected bipartite examinee--rater graph? If
-\code{FALSE}, connectivity is not enforced and may still occur.}
-}
-\details{
-For \eqn{P} examinees, \eqn{R} raters, \eqn{C} criteria, and \eqn{k} raters per
-examinee, the design has \eqn{Pk} essay assignments and \eqn{PkC} rating cells.
-Each assigned rater scores all criteria. Workloads differ by at most one essay;
-the maximum is \eqn{\lceil Pk/R \rceil}. All raters are used, so \eqn{Pk \ge R}
-is required. Connected designs additionally require \eqn{P(k-1) \ge R-1}.
-Infeasible requests produce an error instead of silently changing panel sizes,
-workloads, or connectivity requirements.
-
-Construction is deterministic: cyclic allocation balances workloads, then
-edge swaps join separate components while preserving each person's number of
-raters and each rater's workload. This is a feasible assignment, not an
-optimization of precision or robustness to missing ratings. Connectivity alone
-does not guarantee identification of every model parameter or usable inference.
-The function does not model scheduling, self-rating exclusions, group
-restrictions, or different numbers of criteria across assignments. Rater IDs
-are allocation slots; assigning real people to them is a separate decision.
+\item{budget}{Optional nonnegative whole-number limit on rating cells.}
+\item{connected}{Require a connected bipartite examinee--rater graph? In
+\code{create_candidate_grid()}, \code{NULL} infers feasibility per candidate.}
+\item{extra_facets}{Optional named list of character ID vectors defining
+additional context facets (for example, \code{list(Task = c("T1", "T2"),
+Occasion = c("O1", "O2"))}).}
+\item{topology}{Rater-linking layout: degree-balanced forest joining
+(\code{"balanced"}), cyclic spiral rotation (\code{"spiral"}), two rater panels
+bridged by common examinees (\code{"anchor"}), or fully crossed (\code{"crossed"}).}
+\item{anchor_examinees}{Nonnegative whole number(s) of shared anchor examinees
+scored by all raters when \code{topology = "anchor"}.}
+\item{network, rater_panels}{Passed to \code{compare_rating_designs()} by
+\code{create_candidate_grid()}.}
 }
 \value{
-A data frame with character columns \code{Person}, \code{Rater}, and
-\code{Criterion}, and one row per rating cell. Person IDs are \code{p1},
-\code{p2}, etc.; rater IDs are \code{r1}, \code{r2}, etc. Pass named lists of
-these tables to \code{compare_rating_designs()}, then use
-\code{simulate_rating_designs()} to evaluate explicit measurement scenarios.
+\code{create_rating_design()} returns a data frame with \code{Person},
+\code{Rater}, and any declared context facet columns.
+\code{create_candidate_grid()} returns an \code{mfrmplanr_designs} comparison
+object ready for \code{summary()}, \code{plot()}, \code{predict_design_risk()},
+and \code{simulate_rating_designs()}.
 }
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{simulate_rating_designs}}}
 \examples{
 criteria <- c("Content", "Organization", "Language")
 thirty <- create_rating_design(120, 30, criteria,
-                              max_essays_per_rater = 8, budget = 720)
-ten <- create_rating_design(120, 10, criteria,
-                           max_essays_per_rater = 24, budget = 720)
-summary(compare_rating_designs(list(thirty = thirty, ten = ten)))
+                               max_essays_per_rater = 8, budget = 720)
+grid <- create_candidate_grid(c(30, 60), 6, criteria,
+                              topology = "spiral", raters_per_examinee = 2)
+summary(grid)
 }

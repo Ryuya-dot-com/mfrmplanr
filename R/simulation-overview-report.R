@@ -39,9 +39,14 @@ simulation_overview_report <- function(x, info, labels, unavailable) {
   panel <- if (length(unique(info$Raters)) == 1L) paste0(info$Raters[1L], " raters in each panel") else
     "rater-panel sizes differ (shown in row labels)"
   labels <- paste0(labels, "\nPanel: ", info$Raters, " raters")
-  method <- if (is.null(x$settings$method)) "not recorded" else x$settings$method
-  subtitle <- sprintf("%s examinees | %s | %s criteria | %s point rubric | Method: %s\n%s simulated datasets per plan; each dataset represents a new sample, not additional recruited examinees.",
-                      info$Examinees[1L], panel, info$Criteria[1L], scale, method,
+  ex_label <- if (length(unique(info$Examinees)) == 1L) {
+    paste0(info$Examinees[1L], " examinees")
+  } else {
+    paste0(paste(range(info$Examinees), collapse = "-"), " examinees")
+  }
+  method <- if (is.null(x$settings$method)) "not recorded" else paste(x$settings$method, collapse = "/")
+  subtitle <- sprintf("%s | %s | %s criteria | %s point rubric | Method: %s\n%s simulated datasets per plan; each dataset represents a new sample, not additional recruited examinees.",
+                      ex_label, panel, info$Criteria[1L], scale, method,
                       paste(unique(s$Planned), collapse = "/"))
   explanation <- c(
     "One criterion rating is one rater scoring one examinee on one criterion.",

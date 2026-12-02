@@ -1,8 +1,12 @@
-validate_reference_plan <- function(plan, designs) {
+validate_reference_plan <- function(plan, designs, facets = NULL) {
+  if (is.null(facets)) {
+    facets <- setdiff(names(designs[[1L]]), "Person")
+  }
   if (!is.data.frame(plan) || !nrow(plan) || anyDuplicated(names(plan)) ||
-      !setequal(setdiff(names(plan), "Weight"), c("Rater", "Criterion")))
-    stop("`reference_plan` needs Rater, Criterion and optional Weight only.", call. = FALSE)
-  out <- plan[c("Rater", "Criterion")]
+      !setequal(setdiff(names(plan), "Weight"), facets))
+    stop("`reference_plan` needs ", paste(facets, collapse = ", "),
+         " and optional Weight only.", call. = FALSE)
+  out <- plan[facets]
   for (column in names(out)) {
     v <- out[[column]]
     if (!(is.character(v) || is.factor(v) || is.numeric(v)) || !is.null(dim(v)) || anyNA(v))
@@ -22,11 +26,36 @@ validate_reference_plan <- function(plan, designs) {
 
 # Truth uses generating parameters on their original scale, not fitted parameters
 # or a candidate-specific zero-sum recentering.
-true_fair_average <- function(theta, plan, severity, difficulty, steps, rating_min) {
+true_fair_average <- function(theta, plan, severity, difficulty = NULL, steps, rating_min,
+                              facet_effects = NULL, step_facet = NULL) {
+  if (is.null(facet_effects)) {
+    facet_effects <- list(Rater = severity)
+    if (!is.null(difficulty)) facet_effects$Criterion <- difficulty
+  } else if (is.null(facet_effects$Rater) && !is.null(severity)) {
+    facet_effects <- c(list(Rater = severity), facet_effects)
+  }
+  plan_facets <- setdiff(names(plan), "Weight")
+  if (is.null(step_facet)) {
+    step_facet <- if ("Criterion" %in% plan_facets && all(plan$Criterion %in% names(steps))) {
+      "Criterion"
+    } else {
+      NULL
+    }
+  }
   result <- numeric(length(theta))
   for (j in seq_len(nrow(plan))) {
-    eta <- theta - severity[plan$Rater[j]] - difficulty[plan$Criterion[j]]
-    t <- steps[[plan$Criterion[j]]]
+    cell_shift <- sum(vapply(plan_facets, function(f) {
+      eff <- facet_effects[[f]]
+      if (is.null(eff)) 0 else unname(eff[as.character(plan[[f]][j])])
+    }, numeric(1)))
+    eta <- theta - cell_shift
+    t <- if (!is.null(step_facet) && step_facet %in% names(plan)) {
+      steps[[as.character(plan[[step_facet]][j])]]
+    } else if (is.list(steps)) {
+      steps[[1L]]
+    } else {
+      steps
+    }
     logits <- outer(eta, 0:length(t)) -
       matrix(c(0, cumsum(t)), nrow = length(theta), ncol = length(t) + 1L, byrow = TRUE)
     if (any(!is.finite(logits))) stop("Nonfinite generating logits for the reference plan.", call. = FALSE)
@@ -36,25 +65,42 @@ true_fair_average <- function(theta, plan, severity, difficulty, steps, rating_m
   result
 }
 
-fair_recovery <- function(estimate, truth) {
+fair_recovery <- function(estimate, truth, lower = NULL, upper = NULL) {
   ok <- is.finite(estimate)
   error <- estimate[ok] - truth[ok]
   full <- all(ok)
-  list(FairEvaluated = sum(ok),
-       FairRMSE = if (full) sqrt(mean(error^2)) else NA_real_,
-       FairBias = if (full) mean(error) else NA_real_,
-       PartialFairRMSE = if (any(ok)) sqrt(mean(error^2)) else NA_real_,
-       FairStatus = if (full) "all_scores" else if (any(ok)) "partial_scores" else "no_finite_scores")
+  out <- list(
+    FairEvaluated = sum(ok),
+    FairRMSE = if (full) sqrt(mean(error^2)) else NA_real_,
+    FairBias = if (full) mean(error) else NA_real_,
+    PartialFairRMSE = if (any(ok)) sqrt(mean(error^2)) else NA_real_,
+    FairStatus = if (full) "all_scores" else if (any(ok)) "partial_scores" else "no_finite_scores"
+  )
+  if (!is.null(lower) && !is.null(upper)) {
+    ci_ok <- ok & is.finite(lower) & is.finite(upper) & (upper >= lower)
+    out$FairIntervalsEvaluated <- sum(ci_ok)
+    out$FairCoverage <- if (any(ci_ok)) mean(lower[ci_ok] <= truth[ci_ok] & truth[ci_ok] <= upper[ci_ok]) else NA_real_
+    out$FairMeanWidth <- if (any(ci_ok)) mean(upper[ci_ok] - lower[ci_ok]) else NA_real_
+  }
+  out
 }
 
 summarize_fair_simulation <- function(run) {
-  data.frame(FairReplicates = sum(is.finite(run$FairRMSE)),
-             MeanFairRMSE = finite_mean(run$FairRMSE), FairMCSE = mcse(run$FairRMSE),
-             MeanFairBias = finite_mean(run$FairBias),
-             PartialFairReplicates = sum(is.finite(run$PartialFairRMSE)),
-             MeanPartialFairRMSE = finite_mean(run$PartialFairRMSE),
-             PartialFairMCSE = mcse(run$PartialFairRMSE),
-             FairEvaluatedScores = sum(as.double(run$FairEvaluated)),
-             FairEvaluationRate = sum(as.double(run$FairEvaluated)) / sum(as.double(run$PersonsPlanned)),
-             FairCompleteRate = sum(is.finite(run$FairRMSE)) / nrow(run))
+  out <- data.frame(
+    FairReplicates = sum(is.finite(run$FairRMSE)),
+    MeanFairRMSE = finite_mean(run$FairRMSE), FairMCSE = mcse(run$FairRMSE),
+    MeanFairBias = finite_mean(run$FairBias),
+    PartialFairReplicates = sum(is.finite(run$PartialFairRMSE)),
+    MeanPartialFairRMSE = finite_mean(run$PartialFairRMSE),
+    PartialFairMCSE = mcse(run$PartialFairRMSE),
+    FairEvaluatedScores = sum(as.double(run$FairEvaluated)),
+    FairEvaluationRate = sum(as.double(run$FairEvaluated)) / sum(as.double(run$PersonsPlanned)),
+    FairCompleteRate = sum(is.finite(run$FairRMSE)) / nrow(run)
+  )
+  if ("FairCoverage" %in% names(run)) {
+    out$MeanFairCoverage <- finite_mean(run$FairCoverage)
+    out$FairCoverageMCSE <- mcse(run$FairCoverage)
+    out$MeanFairWidth <- finite_mean(run$FairMeanWidth)
+  }
+  out
 }

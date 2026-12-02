@@ -7,20 +7,35 @@ under a rating scale or partial credit model and an explicit rater panel.
 }
 \usage{
 simulate_rating_designs(comparison, thresholds, rater_severity,
-                        criterion_difficulty, nsim = 100L, ability_sd = 1,
+                        criterion_difficulty = NULL, nsim = 100L, ability_sd = 1,
                         rating_min = 0L, batch_size = 10L, threads = 1L,
                         model = c("RSM", "PCM"),
                         method = c("MML", "JML", "CML", "JML_jeffreys"),
                         person_score = c("auto", "EAP", "WLE"),
-                        mml_population = c("fixed_standard_normal", "estimate"),
+                        mml_population = c("fixed_standard_normal", "estimate", "estimate_mean"),
                         ability_mean = 0, reference_plan = NULL,
                         seed = NULL, replicate_ids = seq_len(nsim),
                         rater_contrasts = NULL, interval_level = 0.95,
                         keep_scores = FALSE, cell_missing = 0, rater_dropout = 0,
                         allow_partial = FALSE, rater_anchors = NULL,
-                        keep_diagnostics = FALSE)
+                        keep_diagnostics = FALSE,
+                        facet_effects = NULL, step_facet = NULL,
+                        bn_model = NULL, bn_risk = NULL,
+                        rater_panel = c("fixed", "random"))
 }
 \arguments{
+  \item{rater_panel}{Whether \code{rater_severity} defines one fixed panel across
+  replications (\code{"fixed"}, default) or a population from which a fresh
+  normal rater panel is drawn on every replication (\code{"random"}, requiring
+  an explicit \code{seed}; \code{rater_severity} may also be a positive scalar SD).}
+  \item{facet_effects}{Optional named list of named numeric vectors specifying
+  fixed effects for context facets in two- or multi-facet designs.}
+  \item{step_facet}{Optional facet name whose levels own separate step vectors
+  under \code{model = "PCM"}.}
+  \item{bn_model}{Optional \code{\link{bn_generating_model}} object introducing
+  subskill DAG dependencies, rater halo effects, or workload drift.}
+  \item{bn_risk}{Optional \code{\link{bn_operational_risk}} object generating
+  workload-dependent rater dropout and fatigue cell missingness.}
   \item{cell_missing, rater_dropout}{Probabilities in [0,1] for independent cell
   loss and whole-rater dropout per replication. Require explicit seed. Missingness
   uses separate substreams and preserves the original generated ratings.}
@@ -359,7 +374,7 @@ error. Inspect both scales and availability before choosing a design.
 \code{\link{summary.mfrmplanr_simulation}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.3.2") {
+    utils::packageVersion("mfrmr") >= "0.4.0") {
   plan <- expand.grid(Person = paste0("e", 1:30), Rater = c("r1", "r2"),
                       Criterion = c("Content", "Delivery"))
   comparison <- compare_rating_designs(list(full = plan))

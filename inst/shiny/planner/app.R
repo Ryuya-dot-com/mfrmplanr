@@ -1,0 +1,970 @@
+# Unified MFRM Sample-Size & Rating-Design Planner (Shiny Application)
+# Powered by mfrmplanr (>= 0.2.0) and mfrmr (>= 0.4.0)
+
+for (pkg in c("mfrmplanr", "mfrmr", "shiny", "ggplot2", "plotly", "knitr")) {
+  if (!requireNamespace(pkg, quietly = TRUE)) {
+    stop("Required package '", pkg, "' is not installed.", call. = FALSE)
+  }
+}
+
+library(shiny)
+library(ggplot2)
+library(plotly)
+library(mfrmplanr)
+
+`%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
+
+label_with_tip <- function(label_txt, tip_txt) {
+  tagList(
+    span(label_txt),
+    tags$span(class = "help-tip", `data-tip` = tip_txt, "?")
+  )
+}
+
+default_facet_catalog <- list(
+  list(name = "Criterion", levels = 4L, sd = 0.30),
+  list(name = "Task",      levels = 2L, sd = 0.30),
+  list(name = "Occasion",  levels = 2L, sd = 0.25),
+  list(name = "Domain",    levels = 2L, sd = 0.25)
+)
+
+ui <- fluidPage(
+  tags$head(tags$style(HTML("
+    body { background-color: #fcfcfc; }
+    .well { background-color: #ffffff; border: 1px solid #e3e6ea; box-shadow: none; }
+    .workload-box { background: #f4f7fb; border-left: 4px solid #0072B2; padding: 8px 10px; margin: 8px 0 10px 0; font-size: 0.92em; }
+    .workload-warn { background: #fff4ec; border-left: 4px solid #D55E00; padding: 8px 10px; margin: 8px 0 10px 0; font-size: 0.92em; }
+    .scale-hint { background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 4px; padding: 6px 9px; margin-bottom: 10px; font-size: 0.86em; color: #334155; }
+    .rec-pass { background: #eef9f3; border-left: 4px solid #009E73; padding: 11px 14px; margin-bottom: 14px; }
+    .rec-border { background: #fffbeb; border-left: 4px solid #d97706; padding: 11px 14px; margin-bottom: 14px; }
+    .rec-warn { background: #fff6f0; border-left: 4px solid #D55E00; padding: 11px 14px; margin-bottom: 14px; }
+    .facet-card { background: #f8f9fb; border: 1px solid #e5e8ec; border-radius: 5px; padding: 8px 10px; margin-bottom: 8px; }
+    details summary { cursor: pointer; font-weight: 600; color: #333; margin: 6px 0; }
+    .compact-row { display: flex; gap: 10px; align-items: flex-end; }
+    .compact-row > div { flex: 1; }
+    .action-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
+    .help-tip {
+      display: inline-block; position: relative; margin-left: 5px;
+      width: 16px; height: 16px; line-height: 15px; text-align: center;
+      border-radius: 50%; background: #e2e8f0; color: #334155;
+      font-size: 11px; font-weight: 700; cursor: help;
+    }
+    .help-tip:hover::after {
+      content: attr(data-tip);
+      position: absolute; left: 22px; top: -6px; z-index: 9999;
+      width: 260px; padding: 8px 10px; border-radius: 5px;
+      background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 400;
+      line-height: 1.38; text-align: left; box-shadow: 0 4px 12px rgba(0,0,0,0.18);
+      pointer-events: none; white-space: normal;
+    }
+  "))),
+
+  titlePanel("MFRM Sample-Size, Rating-Design & Bayesian-Network Planner"),
+
+  sidebarLayout(
+    sidebarPanel(
+      width = 4,
+      selectInput(
+        "preset",
+        label_with_tip(
+          "Quick-start scenario preset",
+          "Load realistic starter settings for common testing programs, then fine-tune any slider below."
+        ),
+        choices = c(
+          "Custom (manual settings)" = "custom",
+          "Small Classroom Pilot (P = 20-40, R = 4, 3 criteria)" = "pilot",
+          "University Writing Exam (P = 60-150, R = 8, Criterion x Task)" = "writing",
+          "Two-Panel Cohort with Shared Anchors (P = 80-160, R = 10, k = 8)" = "anchor_cohort",
+          "Halo & Rater-Dropout Stress Test (BN Scenario)" = "stress_bn"
+        ),
+        selected = "custom"
+      ),
+      hr(style = "margin: 8px 0;"),
+      h4("1. Sample Size & Rater Linking"),
+      sliderInput(
+        "p_range",
+        label_with_tip(
+          "Examinees P (candidate range)",
+          "Range of total examinees (performances/essays) to compare side by side."
+        ),
+        min = 15, max = 200, value = c(30, 90), step = 5
+      ),
+      div(
+        class = "compact-row",
+        div(sliderInput("p_points", "Candidate P steps", min = 1, max = 5, value = 3, step = 1)),
+        div(sliderInput(
+          "n_cat",
+          label_with_tip("Categories K", "Number of ordered score levels on the rubric (e.g., 5 for a 1-5 scale)."),
+          min = 2, max = 9, value = 5, step = 1
+        ))
+      ),
+      sliderInput("n_rater", "Total raters R", min = 2, max = 20, value = 6, step = 1),
+      selectInput(
+        "topology",
+        label_with_tip(
+          "Rater assignment topology",
+          "How raters share examinees so severity differences can be separated from examinee ability. Spiral/Balanced link all raters in one ring; Anchor links two separate panels via k common performances."
+        ),
+        choices = c(
+          "Balanced spiral rotation (m raters / examinee)" = "spiral",
+          "Degree-balanced forest link (m raters / examinee)" = "balanced",
+          "Two panels linked by k shared anchor examinees" = "anchor",
+          "Fully crossed (all raters score all)" = "crossed"
+        ),
+        selected = "spiral"
+      ),
+      conditionalPanel(
+        condition = "input.topology == 'spiral' || input.topology == 'balanced' || input.topology == 'anchor'",
+        sliderInput("raters_per_person", "Raters per examinee (m)", min = 1, max = 6, value = 2, step = 1)
+      ),
+      conditionalPanel(
+        condition = "input.topology == 'anchor'",
+        sliderInput(
+          "anchor_persons",
+          label_with_tip(
+            "Shared anchor examinees (k)",
+            "Number of common benchmark examinees scored by every rater to bridge the two panels. Setting k = 0 disconnects the panels."
+          ),
+          min = 0, max = 30, value = 6, step = 1
+        )
+      ),
+
+      hr(),
+      div(
+        style = "display:flex; justify-content:space-between; align-items:center;",
+        h4("2. Additional Facets (2..K)", style = "margin:0;"),
+        div(
+          actionButton("add_facet", "+ Add", class = "btn-xs btn-default"),
+          actionButton("rem_facet", "- Remove", class = "btn-xs btn-default")
+        )
+      ),
+      helpText("Person and Rater are always modeled. Add 0+ extra facets (Criterion, Task, Occasion, ...)."),
+      uiOutput("extraFacetsUI"),
+      uiOutput("workloadPreview"),
+
+      hr(),
+      h4("3. Estimator, Scale & Thresholds"),
+      div(
+        class = "compact-row",
+        div(checkboxGroupInput(
+          "methods",
+          label_with_tip(
+            "Estimator (mfrmr 0.4.0)",
+            "MML integrates over the examinee distribution (avoids small-sample scale inflation); JML is traditional FACETS joint estimation; JML_jeffreys applies bias-reducing Jeffreys penalization."
+          ),
+          choices = c("MML", "JML", "JML_jeffreys"),
+          selected = c("MML", "JML"), inline = TRUE
+        )),
+        div(radioButtons(
+          "model",
+          label_with_tip(
+            "Scale model",
+            "RSM shares step thresholds across criteria/tasks; PCM estimates separate step thresholds per level of the chosen facet."
+          ),
+          choices = c("RSM", "PCM"), selected = "RSM", inline = TRUE
+        ))
+      ),
+      conditionalPanel(
+        condition = "input.model == 'PCM'",
+        uiOutput("stepFacetUI")
+      ),
+      selectInput(
+        "mml_population",
+        label_with_tip(
+          "MML population assumption",
+          "Controls whether MML estimates both mean and SD of examinee ability (default in mfrmr 0.4.0) or fixes SD = 1."
+        ),
+        choices = c(
+          "Estimate mean & SD (mfrmr 0.4.0 default)" = "estimate",
+          "Estimate mean, fix SD = 1" = "estimate_mean",
+          "Fixed standard normal N(0, 1)" = "fixed_standard_normal"
+        ),
+        selected = "estimate"
+      ),
+      sliderInput(
+        "target_rel",
+        label_with_tip(
+          "Target person reliability (r\u00b2)",
+          "Squared correlation between estimated and true examinee ability. Common benchmarks: >= 0.80 for high-stakes decisions, >= 0.70 for low-stakes or formative use."
+        ),
+        min = 0.50, max = 0.95, value = 0.80, step = 0.05
+      ),
+      sliderInput(
+        "target_rater_rmse",
+        label_with_tip(
+          "Max. rater RMSE (logits)",
+          "Maximum acceptable root-mean-square error in rater severity estimates on the logit scale (lower = tighter rater calibration)."
+        ),
+        min = 0.05, max = 0.50, value = 0.20, step = 0.05
+      ),
+      uiOutput("logitScaleHint"),
+
+      tags$details(
+        tags$summary("4. Bayesian Network & Missingness Scenarios"),
+        sliderInput(
+          "subskill_chain",
+          label_with_tip(
+            "Subskill DAG chain weight (Use Case A)",
+            "Introduces directed dependency across adjacent rubric criteria (0 = standard conditional independence; > 0 tests robustness to correlated subskills)."
+          ),
+          min = 0, max = 0.85, value = 0, step = 0.05
+        ),
+        div(
+          class = "compact-row",
+          div(sliderInput(
+            "halo_sd",
+            label_with_tip("Rater Halo SD", "Shared overall impression variance within each Examinee x Rater pair across criteria."),
+            min = 0, max = 0.80, value = 0, step = 0.05
+          )),
+          div(sliderInput(
+            "workload_drift",
+            label_with_tip("Workload drift", "Cumulative rater severity shift as assigned scoring queue grows."),
+            min = -0.40, max = 0.40, value = 0, step = 0.05
+          ))
+        ),
+        checkboxInput(
+          "use_bn_missingness",
+          "Enable BN operational dropout & fatigue missingness (Use Case B)",
+          value = FALSE
+        )
+      ),
+
+      tags$details(
+        tags$summary("5. Advanced (panel mode, replications, threads & SDs)"),
+        radioButtons(
+          "rater_panel",
+          label_with_tip(
+            "Rater panel generation",
+            "Fixed panel uses exact-SD normal quantiles for your chosen Rater SD; Random panel resamples a new rater cohort from N(0, SD^2) on every replication."
+          ),
+          choices = c(
+            "Fixed representative panel (exact SD)" = "fixed",
+            "Random rater panel per replication" = "random"
+          ),
+          selected = "fixed", inline = FALSE
+        ),
+        div(
+          class = "compact-row",
+          div(sliderInput(
+            "reps",
+            label_with_tip("Replications", "Use 15-25 for quick interactive exploration; increase to 50-100 to narrow Monte Carlo SE for final decisions."),
+            min = 3, max = 100, value = 20, step = 1
+          )),
+          div(numericInput("seed", "Seed", value = 2026, min = 1, max = 999999, step = 1))
+        ),
+        div(
+          class = "compact-row",
+          div(sliderInput("sd_person", "Person SD", min = 0.3, max = 2.5, value = 1.0, step = 0.1)),
+          div(sliderInput("sd_rater", "Rater SD", min = 0.1, max = 1.5, value = 0.40, step = 0.05))
+        ),
+        div(
+          class = "compact-row",
+          div(sliderInput("threads", "C++ threads", min = 1, max = 8, value = 2, step = 1)),
+          div(selectInput("palette", "Color palette", choices = c("okabe_ito", "viridis", "monochrome"), selected = "okabe_ito"))
+        )
+      ),
+
+      actionButton("run_btn", "Run Simulation", class = "btn-primary",
+                   style = "width:100%; font-weight:600; margin-top:8px;")
+    ),
+
+    mainPanel(
+      width = 8,
+      tabsetPanel(
+        id = "tabs",
+        tabPanel(
+          "Design Audit & BN Risk",
+          br(),
+          h4("Pre-Simulation Connectivity & Heuristic BN Risk Forecast"),
+          p(
+            style = "color:#475569; font-size:0.9em; margin-bottom:8px;",
+            tags$strong("How to read: "),
+            tags$code("Fiedler"), " measures graph link strength (> 0 = connected; < 0.15 = fragile if a rater drops out; >= 0.30 = robust). ",
+            "Probabilities below are fast heuristic prior forecasts; click ", tags$strong("Run Simulation"),
+            " to evaluate actual Monte Carlo precision and update the Bayesian network."
+          ),
+          tableOutput("preAuditTable"),
+          div(
+            class = "action-bar",
+            div(uiOutput("previewDesignUI")),
+            div(selectInput(
+              "preview_plot_type", "Pre-collection plot (mfrmr / mfrmplanr)",
+              choices = c(
+                "Theoretical Information & SE(theta) [mfrmr]" = "information",
+                "Theoretical Category Curves (CCC) [mfrmr]" = "ccc",
+                "Examinee x Rater Assignment Matrix" = "assignment",
+                "Shared Examinees Heatmap" = "shared",
+                "Rater Workload Bars" = "workload"
+              ),
+              selected = "information"
+            )),
+            div(style = "margin-bottom: 15px;",
+                downloadButton("downloadPreRoster", "Download Assignment Roster (.csv)"))
+          ),
+          plotlyOutput("preDesignPlotly", height = "420px")
+        ),
+        tabPanel(
+          "Decision Summary",
+          br(),
+          uiOutput("decisionBanner"),
+          p(
+            style = "color:#475569; font-size:0.88em;",
+            tags$strong("3-Tier Decision Guide: "),
+            tags$strong("Pass"), " = clears all targets including 95% Monte Carlo uncertainty; ",
+            tags$strong("Borderline"), " = point estimate passes, but 95% MC interval crosses a threshold (or < 15 reps — increase Replications to confirm); ",
+            tags$strong("Scale Ratio"), " near 1.00 indicates unbiased logit scaling (> 1.10 signals small-sample JML expansion)."
+          ),
+          htmlOutput("summaryKable"),
+          br(),
+          uiOutput("downloadSummaryUI")
+        ),
+        tabPanel(
+          "Trade-off & mfrmr Diagnostics",
+          br(),
+          radioButtons(
+            "sec_metric", "Lower-panel trade-off metric (bars show +/- 1.96 MCSE)",
+            choices = c(
+              "Rater RMSE (logits)" = "MeanRaterRMSE",
+              "Person RMSE (logits)" = "MeanPersonRMSE",
+              "Structural scale ratio (1.0 = unbiased)" = "MeanScaleRatio",
+              "Usable calibration rate" = "UsableRate"
+            ),
+            selected = "MeanRaterRMSE", inline = TRUE
+          ),
+          plotlyOutput("tradeoffPlotly", height = "460px"),
+          downloadButton("downloadPlot", "Download Publication PNG (300 dpi)"),
+          hr(),
+          h4("Representative Replicate Diagnostic Wrapper (mfrmr 0.4.0)"),
+          div(
+            class = "compact-row",
+            div(uiOutput("repDesignUI")),
+            div(selectInput(
+              "rep_plot_type", "mfrmr plot type",
+              choices = c(
+                "Wright Map" = "wright",
+                "Rater Pathway (Infit MnSq vs Estimate)" = "raters",
+                "All-Facet Pathway" = "pathway",
+                "Step / Category Curves" = "steps",
+                "Fit Threshold Sensitivity" = "fit_sensitivity",
+                "Cut-Score Sensitivity" = "cut_sensitivity"
+              ),
+              selected = "wright"
+            ))
+          ),
+          plotlyOutput("repFitPlotly", height = "450px")
+        ),
+        tabPanel(
+          "Bayesian Network Studio",
+          br(),
+          div(
+            class = "compact-row",
+            div(radioButtons(
+              "bn_view_mode", "Network view",
+              choices = c(
+                "Operational Failure-Cascade BN (Use Case B)" = "risk",
+                "Psychometric & Halo Generating DAG (Use Case A)" = "generator"
+              ),
+              selected = "risk", inline = TRUE
+            )),
+            div(selectInput(
+              "bn_evidence_preset", "Condition on operational evidence (Bayes posterior)",
+              choices = c(
+                "None (unconditional forecast)" = "none",
+                "Given CalibrationReady = not_ready (diagnose failure root cause)" = "not_ready",
+                "Given RaterDropout = present (impact of absent raters)" = "dropout",
+                "Given WorkloadPressure = high (overload scenario)" = "overload",
+                "Given TargetPrecisionMet = met (required conditions)" = "met"
+              ),
+              selected = "none"
+            ))
+          ),
+          p(
+            style = "color:#475569; font-size:0.88em;",
+            "In Operational Risk view, ", tags$code("MutualInfoTarget"),
+            " quantifies how strongly each node drives ", tags$code("TargetPrecisionMet"),
+            " (aligned directly with your Target r\u00b2 and Max. Rater RMSE sliders after simulation)."
+          ),
+          plotOutput("bnPlot", height = "410px"),
+          tableOutput("bnQueryTable")
+        ),
+        tabPanel(
+          "Reproducible R Code",
+          br(),
+          p(
+            style = "color:#475569; font-size:0.9em;",
+            "Standalone script using 100% public ", tags$code("mfrmplanr"),
+            " functions (suitable for OSF/Zenodo preregistrations, supplements, or high-replication batch runs)."
+          ),
+          verbatimTextOutput("codeBlock"),
+          downloadButton("downloadCode", "Download Script (.R)")
+        )
+      )
+    )
+  )
+)
+
+server <- function(input, output, session) {
+  n_extra <- reactiveVal(1L)
+  facet_override <- reactiveVal(NULL)
+
+  observeEvent(input$preset, {
+    pr <- input$preset
+    if (is.null(pr) || pr == "custom") return()
+    if (pr == "pilot") {
+      n_extra(1L)
+      facet_override(list(list(name = "Criterion", levels = 3L, sd = 0.30)))
+      updateSliderInput(session, "p_range", value = c(20, 40))
+      updateSliderInput(session, "p_points", value = 3)
+      updateSliderInput(session, "n_cat", value = 4)
+      updateSliderInput(session, "n_rater", value = 4)
+      updateSelectInput(session, "topology", selected = "spiral")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateSliderInput(session, "target_rel", value = 0.75)
+      updateSliderInput(session, "target_rater_rmse", value = 0.25)
+      updateSliderInput(session, "subskill_chain", value = 0)
+      updateSliderInput(session, "halo_sd", value = 0)
+      updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
+    } else if (pr == "writing") {
+      n_extra(2L)
+      facet_override(list(
+        list(name = "Criterion", levels = 4L, sd = 0.30),
+        list(name = "Task", levels = 2L, sd = 0.30)
+      ))
+      updateSliderInput(session, "p_range", value = c(60, 150))
+      updateSliderInput(session, "p_points", value = 3)
+      updateSliderInput(session, "n_cat", value = 5)
+      updateSliderInput(session, "n_rater", value = 8)
+      updateSelectInput(session, "topology", selected = "spiral")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateSliderInput(session, "target_rel", value = 0.85)
+      updateSliderInput(session, "target_rater_rmse", value = 0.20)
+      updateSliderInput(session, "subskill_chain", value = 0)
+      updateSliderInput(session, "halo_sd", value = 0)
+      updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
+    } else if (pr == "anchor_cohort") {
+      n_extra(1L)
+      facet_override(list(list(name = "Criterion", levels = 4L, sd = 0.30)))
+      updateSliderInput(session, "p_range", value = c(80, 160))
+      updateSliderInput(session, "p_points", value = 3)
+      updateSliderInput(session, "n_cat", value = 5)
+      updateSliderInput(session, "n_rater", value = 10)
+      updateSelectInput(session, "topology", selected = "anchor")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateSliderInput(session, "anchor_persons", value = 8)
+      updateSliderInput(session, "target_rel", value = 0.80)
+      updateSliderInput(session, "target_rater_rmse", value = 0.20)
+      updateSliderInput(session, "subskill_chain", value = 0)
+      updateSliderInput(session, "halo_sd", value = 0)
+      updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
+    } else if (pr == "stress_bn") {
+      n_extra(1L)
+      facet_override(list(list(name = "Criterion", levels = 3L, sd = 0.30)))
+      updateSliderInput(session, "p_range", value = c(40, 100))
+      updateSliderInput(session, "p_points", value = 3)
+      updateSliderInput(session, "n_cat", value = 5)
+      updateSliderInput(session, "n_rater", value = 6)
+      updateSelectInput(session, "topology", selected = "spiral")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateSliderInput(session, "subskill_chain", value = 0.40)
+      updateSliderInput(session, "halo_sd", value = 0.35)
+      updateCheckboxInput(session, "use_bn_missingness", value = TRUE)
+    }
+  }, ignoreInit = TRUE)
+
+  observeEvent(input$add_facet, {
+    facet_override(NULL)
+    if (n_extra() < 6L) n_extra(n_extra() + 1L)
+  })
+  observeEvent(input$rem_facet, {
+    facet_override(NULL)
+    if (n_extra() > 0L) n_extra(n_extra() - 1L)
+  })
+
+  observeEvent(input$n_rater, {
+    cur <- input$raters_per_person %||% 2L
+    updateSliderInput(session, "raters_per_person", max = input$n_rater, value = min(cur, input$n_rater))
+  })
+  observeEvent(input$p_range, {
+    min_p <- min(input$p_range)
+    cur_k <- input$anchor_persons %||% 6L
+    updateSliderInput(session, "anchor_persons", max = min_p, value = min(cur_k, min_p))
+  })
+
+  output$logitScaleHint <- renderUI({
+    k_cat <- input$n_cat %||% 5L
+    r_tol <- input$target_rater_rmse %||% 0.20
+    # Approximate mid-scale expected-score slope dE[Y]/dtheta ~ (K - 1) * 0.22 for span 2.4
+    raw_equiv <- round(r_tol * (k_cat - 1) * 0.22, 2)
+    div(
+      class = "scale-hint",
+      tags$strong("Plain-English scale note: "),
+      sprintf(
+        "On a %d-point rubric, %.2f logits equals roughly ~%.2f raw rubric points near the center of the scale.",
+        k_cat, r_tol, raw_equiv
+      )
+    )
+  })
+
+  output$extraFacetsUI <- renderUI({
+    k <- n_extra()
+    if (k == 0L) return(NULL)
+    ovr <- facet_override()
+    cards <- lapply(seq_len(k), function(i) {
+      cat_def <- if (!is.null(ovr) && i <= length(ovr)) {
+        ovr[[i]]
+      } else if (i <= length(default_facet_catalog)) {
+        default_facet_catalog[[i]]
+      } else {
+        list(name = paste0("Facet", i + 2L), levels = 2L, sd = 0.25)
+      }
+      cur_nm  <- if (!is.null(ovr)) cat_def$name else (isolate(input[[paste0("ef_name_", i)]]) %||% cat_def$name)
+      cur_lvl <- if (!is.null(ovr)) cat_def$levels else (isolate(input[[paste0("ef_levels_", i)]]) %||% cat_def$levels)
+      cur_sd  <- if (!is.null(ovr)) cat_def$sd else (isolate(input[[paste0("ef_sd_", i)]]) %||% cat_def$sd)
+      div(
+        class = "facet-card",
+        div(
+          class = "compact-row",
+          div(textInput(paste0("ef_name_", i), sprintf("Facet %d name", i + 2L), value = cur_nm)),
+          div(sliderInput(paste0("ef_sd_", i), "SD (logits)", min = 0.10, max = 1.20, value = cur_sd, step = 0.05))
+        ),
+        sliderInput(paste0("ef_levels_", i), "Number of levels", min = 2, max = 12, value = cur_lvl, step = 1)
+      )
+    })
+    do.call(tagList, cards)
+  })
+
+  extra_facets_df <- reactive({
+    k <- n_extra()
+    if (k == 0L) return(mfrmplanr:::planner_normalize_facets(NULL))
+    rows <- lapply(seq_len(k), function(i) {
+      cat_def <- if (i <= length(default_facet_catalog)) default_facet_catalog[[i]] else list(name = paste0("Facet", i + 2L), levels = 2L, sd = 0.25)
+      data.frame(
+        name   = input[[paste0("ef_name_", i)]]   %||% cat_def$name,
+        levels = input[[paste0("ef_levels_", i)]] %||% cat_def$levels,
+        sd     = input[[paste0("ef_sd_", i)]]     %||% cat_def$sd,
+        stringsAsFactors = FALSE
+      )
+    })
+    mfrmplanr:::planner_normalize_facets(do.call(rbind, rows))
+  })
+
+  output$stepFacetUI <- renderUI({
+    ef <- extra_facets_df()
+    choices <- c(ef$name, "Rater")
+    selectInput("step_facet", "PCM step-varying facet", choices = choices, selected = choices[1L])
+  })
+
+  current_p_vals <- reactive({
+    mfrmplanr:::planner_p_candidates(input$p_range %||% c(30L, 90L), input$p_points %||% 3L)
+  })
+
+  current_comparison <- reactive({
+    mfrmplanr:::planner_build_comparison(
+      p_vals = current_p_vals(),
+      n_rater = input$n_rater %||% 6L,
+      topology = input$topology %||% "spiral",
+      raters_per_examinee = input$raters_per_person %||% 2L,
+      anchor_examinees = input$anchor_persons %||% 6L,
+      extra_df = extra_facets_df()
+    )
+  })
+
+  current_params <- reactive({
+    comp <- current_comparison()
+    ef <- extra_facets_df()
+    f_sds <- if (nrow(ef) > 0L) stats::setNames(ef$sd, ef$name) else NULL
+    make_planning_parameters(
+      comparison = comp,
+      n_cat = input$n_cat %||% 5L,
+      model = input$model %||% "RSM",
+      step_facet = input$step_facet,
+      rater_sd = input$sd_rater %||% 0.40,
+      facet_sds = f_sds,
+      seed = input$seed %||% 2026L
+    )
+  })
+
+  output$workloadPreview <- renderUI({
+    comp <- current_comparison()
+    ov <- comp$overview
+    ef <- extra_facets_df()
+    fac_chain <- paste(c("Person", "Rater", ef$name), collapse = " x ")
+    tot_rng <- range(ov$RatingCells)
+    rat_rng <- range(round(ov$RatingCells / ov$Raters, 1))
+    tot_txt <- if (tot_rng[1] == tot_rng[2]) sprintf("%d", tot_rng[1]) else sprintf("%d-%d", tot_rng[1], tot_rng[2])
+    rat_txt <- if (rat_rng[1] == rat_rng[2]) sprintf("%.0f", rat_rng[1]) else sprintf("%.0f-%.0f", rat_rng[1], rat_rng[2])
+    cls <- if (max(ov$RatingCells) > 25000L) "workload-warn" else "workload-box"
+    warn_line <- if (max(ov$RatingCells) > 25000L) {
+      tags$div(tags$strong("Exceeds interactive limit (25,000 ratings/rep): "), "reduce facet levels or run via Reproducible R Code.")
+    } else NULL
+
+    div(
+      class = cls,
+      tags$strong(sprintf("%d-facet design (%s)", 2L + nrow(ef), fac_chain)),
+      tags$br(),
+      sprintf("Candidates P = {%s} | %s ratings (%s / rater)",
+              paste(current_p_vals(), collapse = ", "), tot_txt, rat_txt),
+      warn_line
+    )
+  })
+
+  output$previewDesignUI <- renderUI({
+    comp <- current_comparison()
+    nms <- names(comp$designs)
+    selectInput("preview_design", "Candidate design to inspect / export", choices = nms, selected = nms[1L])
+  })
+
+  output$downloadPreRoster <- downloadHandler(
+    filename = function() {
+      comp <- current_comparison()
+      dsn <- input$preview_design %||% names(comp$designs)[1L]
+      sprintf("mfrmplanr_roster_%s.csv", dsn)
+    },
+    content = function(file) {
+      comp <- current_comparison()
+      dsn <- input$preview_design %||% names(comp$designs)[1L]
+      if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
+      utils::write.csv(comp$designs[[dsn]], file, row.names = FALSE)
+    }
+  )
+
+  output$preAuditTable <- renderTable({
+    comp <- current_comparison()
+    risk <- predict_design_risk(comp)
+    data.frame(
+      Design = risk$Design,
+      Examinees = risk$Examinees,
+      Raters = risk$Raters,
+      Cells = risk$RatingCells,
+      Fiedler = round(risk$FiedlerValue, 3),
+      `P(Connected)` = sprintf("%.0f%%", 100 * risk$P_Connected),
+      `P(StepSupport)` = sprintf("%.0f%%", 100 * risk$P_StepSupport),
+      `P(Ready)` = sprintf("%.0f%%", 100 * risk$P_CalibrationReady),
+      `P(TargetMet)` = sprintf("%.0f%%", 100 * risk$P_TargetPrecisionMet),
+      `Primary Risk` = risk$PrimaryRiskDriver,
+      check.names = FALSE,
+      stringsAsFactors = FALSE
+    )
+  })
+
+  output$preDesignPlotly <- renderPlotly({
+    comp <- current_comparison()
+    dsn <- input$preview_design %||% names(comp$designs)[1L]
+    if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
+    ptype <- input$preview_plot_type %||% "information"
+    pal <- input$palette %||% "okabe_ito"
+
+    if (ptype %in% c("information", "ccc")) {
+      pr <- current_params()
+      plot_design_information(
+        comparison = comp,
+        design = dsn,
+        thresholds = pr$thresholds,
+        rater_severity = pr$rater_severity,
+        criterion_difficulty = pr$criterion_difficulty,
+        facet_effects = pr$facet_effects,
+        model = input$model %||% "RSM",
+        step_facet = pr$step_facet,
+        rating_min = pr$rating_min,
+        type = ptype,
+        palette = pal,
+        interactive = TRUE
+      )
+    } else {
+      plot(comp, type = ptype, design = dsn, palette = pal, interactive = TRUE)
+    }
+  })
+
+  sim_res <- eventReactive(input$run_btn, {
+    comp <- current_comparison()
+    ov <- comp$overview
+    validate(
+      need(length(input$methods) > 0L, "Select at least one estimator."),
+      need(max(ov$RatingCells) <= 25000L, "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use script mode.")
+    )
+    pr <- current_params()
+    bn_gen <- mfrmplanr:::planner_make_bn_generator(
+      comp,
+      subskill_chain_weight = input$subskill_chain %||% 0,
+      halo_sd = input$halo_sd %||% 0,
+      workload_drift = input$workload_drift %||% 0,
+      include_baseline_dag = FALSE
+    )
+    bn_rsk <- if (isTRUE(input$use_bn_missingness)) bn_operational_risk() else NULL
+    t_rel <- input$target_rel %||% 0.80
+    t_rrmse <- input$target_rater_rmse %||% 0.20
+
+    withProgress(message = "Running mfrmplanr + mfrmr 0.4.0 batch simulation...", value = 0.25, {
+      sim <- simulate_rating_designs(
+        comparison = comp,
+        thresholds = pr$thresholds,
+        rater_severity = pr$rater_severity,
+        criterion_difficulty = pr$criterion_difficulty,
+        facet_effects = pr$facet_effects,
+        step_facet = pr$step_facet,
+        nsim = as.integer(input$reps %||% 20L),
+        ability_sd = input$sd_person %||% 1.0,
+        rating_min = pr$rating_min,
+        threads = as.integer(input$threads %||% 2L),
+        model = input$model %||% "RSM",
+        method = input$methods,
+        mml_population = input$mml_population %||% "estimate",
+        rater_panel = input$rater_panel %||% "fixed",
+        seed = as.integer(input$seed %||% 2026L),
+        keep_scores = TRUE,
+        bn_model = bn_gen,
+        bn_risk = bn_rsk
+      )
+      setProgress(value = 0.85, detail = "Ranking plans and updating Bayesian network CPTs...")
+      rk <- summary(
+        sim,
+        type = "ranking",
+        min_usable_rate = 0.90,
+        min_person_r2 = t_rel,
+        max_rater_rmse = t_rrmse
+      )
+      bn_post <- fit_bn_from_simulation(
+        sim,
+        min_person_r2 = t_rel,
+        max_rater_rmse = t_rrmse
+      )
+      list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen, base_comp = comp)
+    })
+  })
+
+  # Auto-focus Decision Summary when simulation completes
+  observeEvent(sim_res(), {
+    updateTabsetPanel(session, "tabs", selected = "Decision Summary")
+    showNotification("Simulation complete — ranked plans and +/- MCSE intervals updated.", type = "message", duration = 3.5)
+  })
+
+  output$decisionBanner <- renderUI({
+    if (input$run_btn == 0L) {
+      return(div(
+        class = "workload-box",
+        "Inspect instant connectivity & Bayesian risk under ", tags$strong("Design Audit & BN Risk"),
+        ", or click ", tags$strong("Run Simulation"),
+        " to evaluate Monte Carlo recovery via mfrmr 0.4.0."
+      ))
+    }
+    res <- sim_res()
+    rk <- res$ranking
+    solid_rows <- rk[rk$Tier == "Pass", , drop = FALSE]
+    border_rows <- rk[rk$Tier == "Borderline", , drop = FALSE]
+
+    if (nrow(solid_rows) > 0L) {
+      rec <- solid_rows[1L, , drop = FALSE]
+      div(
+        class = "rec-pass",
+        tags$strong("Recommended minimum-workload passing plan: "),
+        sprintf(
+          "%s with %s (%d total ratings; %.0f per rater) \u2014 Person r\u00b2 = %.3f (\u00b1%.3f), Rater RMSE = %.3f (\u00b1%.3f) logits (%.0f%% usable).",
+          rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater,
+          rec$MeanPersonR2, rec$PersonR2MCSE, rec$MeanRaterRMSE, rec$RaterMCSE,
+          100 * rec$UsableRate
+        )
+      )
+    } else if (nrow(border_rows) > 0L) {
+      rec <- border_rows[1L, , drop = FALSE]
+      div(
+        class = "rec-border",
+        tags$strong("Lowest-workload candidate passes on point estimates, with borderline MCSE: "),
+        sprintf(
+          "%s with %s (%d ratings; %.0f per rater) \u2014 %s. Increase Replications (e.g., >= 50) or sample size to confirm.",
+          rec$BaseDesign, rec$Estimator, rec$RatingCells, rec$RatingsPerRater, rec$Decision
+        )
+      )
+    } else {
+      div(
+        class = "rec-warn",
+        tags$strong("No candidate met all thresholds. "),
+        "Increase raters per examinee (or context facets) to raise Person r\u00b2, or increase Examinees P / anchor examinees k to lower Rater RMSE."
+      )
+    }
+  })
+
+  output$summaryKable <- renderUI({
+    req(input$run_btn > 0L)
+    HTML(mfrmplanr:::planner_format_kable(sim_res()$ranking))
+  })
+
+  output$downloadSummaryUI <- renderUI({
+    req(input$run_btn > 0L)
+    res <- sim_res()
+    base_plans <- unique(res$ranking$BaseDesign)
+    div(
+      class = "action-bar",
+      div(downloadButton("downloadCSV", "Download Summary Table (.csv)")),
+      div(selectInput("roster_plan_select", "Assignment roster plan", choices = base_plans, selected = base_plans[1L])),
+      div(style = "margin-bottom: 15px;",
+          downloadButton("downloadPostRoster", "Download Selected Assignment Roster (.csv)"))
+    )
+  })
+
+  output$downloadCSV <- downloadHandler(
+    filename = function() sprintf("mfrmplanr_summary_%s.csv", format(Sys.Date(), "%Y%m%d")),
+    content = function(file) utils::write.csv(sim_res()$ranking, file, row.names = FALSE)
+  )
+
+  output$downloadPostRoster <- downloadHandler(
+    filename = function() {
+      res <- sim_res()
+      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
+      sprintf("mfrmplanr_roster_%s.csv", pl)
+    },
+    content = function(file) {
+      res <- sim_res()
+      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
+      designs <- res$base_comp$designs
+      if (!pl %in% names(designs)) pl <- names(designs)[1L]
+      utils::write.csv(designs[[pl]], file, row.names = FALSE)
+    }
+  )
+
+  output$tradeoffPlotly <- renderPlotly({
+    req(input$run_btn > 0L)
+    res <- sim_res()
+    p <- mfrmplanr:::planner_tradeoff_ggplot(
+      res$simulation, res$ranking,
+      secondary_metric = input$sec_metric %||% "MeanRaterRMSE",
+      target_rel = input$target_rel %||% 0.80,
+      target_rater_rmse = input$target_rater_rmse %||% 0.20,
+      palette = input$palette %||% "okabe_ito"
+    )
+    mfrmplanr:::mfrmplanr_to_plotly(p, tooltip = "text")
+  })
+
+  output$downloadPlot <- downloadHandler(
+    filename = function() sprintf("mfrmplanr_tradeoff_%s.png", format(Sys.Date(), "%Y%m%d")),
+    content = function(file) {
+      res <- sim_res()
+      p <- mfrmplanr:::planner_tradeoff_ggplot(
+        res$simulation, res$ranking,
+        secondary_metric = input$sec_metric %||% "MeanRaterRMSE",
+        target_rel = input$target_rel %||% 0.80,
+        target_rater_rmse = input$target_rater_rmse %||% 0.20,
+        palette = input$palette %||% "okabe_ito"
+      )
+      ggplot2::ggsave(file, p, width = 7.6, height = 5.4, dpi = 300, bg = "white")
+    }
+  )
+
+  output$repDesignUI <- renderUI({
+    req(input$run_btn > 0L)
+    sim <- sim_res()$simulation
+    elig <- sim$summary$Design[sim$summary$Attempted > 0L]
+    if (!length(elig)) elig <- sim$summary$Design
+    selectInput("rep_design", "Simulated candidate", choices = elig, selected = elig[1L])
+  })
+
+  output$repFitPlotly <- renderPlotly({
+    req(input$run_btn > 0L)
+    sim <- sim_res()$simulation
+    dsn <- input$rep_design %||% sim$summary$Design[1L]
+    if (!dsn %in% names(sim$comparison$designs)) dsn <- names(sim$comparison$designs)[1L]
+    plot_representative_fit(
+      sim,
+      design = dsn,
+      replicate = 1L,
+      type = input$rep_plot_type %||% "wright",
+      palette = input$palette %||% "okabe_ito",
+      interactive = TRUE
+    )
+  })
+
+  active_evidence <- reactive({
+    switch(
+      input$bn_evidence_preset %||% "none",
+      not_ready = list(CalibrationReady = "not_ready"),
+      dropout   = list(RaterDropout = "present"),
+      overload  = list(WorkloadPressure = "high"),
+      met       = list(TargetPrecisionMet = "met"),
+      list()
+    )
+  })
+
+  output$bnPlot <- renderPlot({
+    pal <- input$palette %||% "okabe_ito"
+    if (identical(input$bn_view_mode, "generator")) {
+      comp <- current_comparison()
+      # Faithful representation of actual user slider values (never substituting fake non-zero weights)
+      bn_g <- mfrmplanr:::planner_make_bn_generator(
+        comp,
+        subskill_chain_weight = input$subskill_chain %||% 0,
+        halo_sd = input$halo_sd %||% 0,
+        workload_drift = input$workload_drift %||% 0,
+        include_baseline_dag = TRUE
+      )
+      return(plot(bn_g, palette = pal))
+    }
+    bn_obj <- if (input$run_btn > 0L) sim_res()$bn_post else bn_operational_risk()
+    comp <- current_comparison()
+    dsn <- input$preview_design %||% names(comp$designs)[1L]
+    if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
+    plot(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
+  })
+
+  output$bnQueryTable <- renderTable({
+    if (identical(input$bn_view_mode, "generator")) {
+      comp <- current_comparison()
+      bn_g <- mfrmplanr:::planner_make_bn_generator(
+        comp,
+        subskill_chain_weight = input$subskill_chain %||% 0,
+        halo_sd = input$halo_sd %||% 0,
+        workload_drift = input$workload_drift %||% 0,
+        include_baseline_dag = TRUE
+      )
+      cor_mat <- round(implied_bn_correlation(bn_g, ability_sd = input$sd_person %||% 1.0)$same_rater_correlation, 3)
+      df <- as.data.frame(cor_mat)
+      df <- cbind(Node = rownames(cor_mat), df)
+      rownames(df) <- NULL
+      return(df)
+    }
+    bn_obj <- if (input$run_btn > 0L) sim_res()$bn_post else bn_operational_risk()
+    comp <- current_comparison()
+    dsn <- input$preview_design %||% names(comp$designs)[1L]
+    if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
+    q <- query_bn_risk(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn)$table
+    q$Prior <- sprintf("%.1f%%", 100 * q$Prior)
+    q$Posterior <- sprintf("%.1f%%", 100 * q$Posterior)
+    q$Shift <- sprintf("%+.1f%%", 100 * q$Shift)
+    q$MutualInfoTarget <- round(q$MutualInfoTarget, 4)
+    q[, c("Node", "State", "Prior", "Posterior", "Shift", "MutualInfoTarget")]
+  })
+
+  code_text <- reactive({
+    mfrmplanr:::planner_generate_code(
+      p_vals = current_p_vals(),
+      n_rater = input$n_rater %||% 6L,
+      topology = input$topology %||% "spiral",
+      raters_per_examinee = input$raters_per_person %||% 2L,
+      anchor_examinees = input$anchor_persons %||% 6L,
+      extra_df = extra_facets_df(),
+      n_cat = input$n_cat %||% 5L,
+      methods = input$methods %||% c("MML", "JML"),
+      model = input$model %||% "RSM",
+      step_facet = input$step_facet,
+      reps = input$reps %||% 20L,
+      sd_person = input$sd_person %||% 1.0,
+      sd_rater = input$sd_rater %||% 0.40,
+      rater_panel = input$rater_panel %||% "fixed",
+      mml_population = input$mml_population %||% "estimate",
+      target_rel = input$target_rel %||% 0.80,
+      target_rater_rmse = input$target_rater_rmse %||% 0.20,
+      subskill_chain_weight = input$subskill_chain %||% 0,
+      halo_sd = input$halo_sd %||% 0,
+      workload_drift = input$workload_drift %||% 0,
+      use_bn_missingness = isTRUE(input$use_bn_missingness),
+      seed = input$seed %||% 2026L
+    )
+  })
+
+  output$codeBlock <- renderText(code_text())
+
+  output$downloadCode <- downloadHandler(
+    filename = function() "run_mfrmplanr_design.R",
+    content = function(file) writeLines(code_text(), con = file)
+  )
+}
+
+shinyApp(ui = ui, server = server)

@@ -1,3 +1,39 @@
+# mfrmplanr 0.2.0
+
+* Upgraded estimation and diagnostic integration to `mfrmr (>= 0.4.0)`:
+  * Added MML population modes `"fixed_standard_normal"` (`population_sd = 1`),
+    `"estimate"` (joint mean and SD estimation), and `"estimate_mean"` (estimated
+    mean with fixed unit SD).
+  * Enabled partial rater anchoring (`rater_anchors` naming a subset of raters)
+    to link disconnected rater panels and evaluate free-rater recovery on the
+    anchored origin.
+  * Added algebraic connectivity (`FiedlerValue`) and optional inter-panel
+    effective resistance (`rater_panels`) to `compare_rating_designs()`.
+  * Added conditional Fair Average interval coverage (`MeanFairCoverage`) via
+    `mfrmr::fair_average_table(..., fair_se = TRUE)`.
+* Generalized core assignment planning and simulation from 3 facets to arbitrary
+  `K >= 2` facets (`criteria = NULL` for holistic 2-facet designs; `extra_facets`
+  and `facet_effects` for 4+ facets such as `Task` and `Occasion`; custom PCM
+  `step_facet`).
+* Added `create_candidate_grid()` supporting sample-size sweeps (`allow_varying_people = TRUE`)
+  and `"spiral"`, `"balanced"`, `"anchor"` (shared anchor examinees), and
+  `"crossed"` topologies, plus multi-estimator side-by-side simulation
+  (`method = c("MML", "JML", ...)`), `PersonR2`, `ScaleRatio`, and
+  `summary(..., type = "ranking")`.
+* Added `mfrmr` visualization wrappers (`plot_design_information()`,
+  `fit_design_replicate()`, `plot_representative_fit()`) delegating theoretical
+  information/CCC curves, Wright maps, pathway plots, sensitivity analyses, and
+  D-Study frontiers directly to `mfrmr`, with shared Okabe-Ito/Viridis/Monochrome
+  palettes and `interactive = TRUE` Plotly support across all `plot()` methods.
+* Added base-R Bayesian network (DAG) planning modules:
+  * `bn_generating_model()` and `implied_bn_correlation()` for subskill DAG
+    dependencies, examinee-rater halo impressions, and workload-induced drift/noise.
+  * `bn_operational_risk()`, `predict_design_risk()`, `query_bn_risk()`, and
+    `fit_bn_from_simulation()` for exact discrete CPT inference over workload,
+    dropout, connectivity loss, step support, and calibration readiness cascades.
+* Bundled the unified interactive Shiny planner in `inst/shiny/planner` with
+  `launch_planner()`, generating standalone `library(mfrmplanr)` R scripts.
+
 # mfrmplanr 0.1.0
 
 * Candidate assignments can be compared using reproducible rating simulations
@@ -8,25 +44,11 @@
 * Prespecified rater severity contrasts report interval availability, width
   and conditional coverage using the full parameter covariance matrix.
 * Simulations support independent cell loss, rater dropout, partial rubrics
-  and known calibration of every rater. Calibration uncertainty and partial
-  anchoring are not modeled.
+  and known calibration of every rater.
 * RSM and PCM simulations are supported. GMFRM simulation is not available.
-
 * Optional diagnostic retention preserves separation, reliability, strata and
   level-specific Infit/Outfit/ZSTD with planned levels, valid counts and
-  numerical-readiness states. No automatic diagnostic flag threshold is imposed.
-
-* Simulation plots default to person precision. Separate precision and
-  availability views support person scores, Fair Average, rater severity and
-  severity contrast intervals, with optional workload axes and user targets.
-  Precision bars show Monte Carlo uncertainty; no optimal plan is inferred.
-  Available-person metrics include partial-score replications with explicit
-  denominators. A report table is available as type = "overview".
-* Ratio MCSE requires at least two replications with positive denominators.
-  Summary and plot methods reject arguments that do not apply to the selected
-  view. Unobserved planned levels are distinguished from nonfinite estimates.
-* Balanced assignment construction joins disconnected components in one pass.
-  Complete simulations reuse the design audit, and realized missing-data
-  tables are constructed within each fitting batch. Exclusion statuses and
-  plot labels distinguish `incomplete_rubric` when `rater_anchors` links an
-  otherwise disconnected design, and report both causes when both apply.
+  numerical-readiness states.
+* Simulation plots default to person precision, with separate precision and
+  availability views for person scores, Fair Average, rater severity and
+  severity contrast intervals.

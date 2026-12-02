@@ -7,7 +7,7 @@ Fair Average evaluation, with explicit denominators.}
 \usage{
 \method{summary}{mfrmplanr_simulation}(object,
     type = c("overview", "targets", "conditions", "specification",
-             "contrasts", "decisions", "precision"), ...)
+             "contrasts", "decisions", "precision", "ranking"), ...)
 \method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
 }
 \arguments{
@@ -143,7 +143,7 @@ Print returns the original object invisibly. No model is refitted.}
 \seealso{\code{\link{simulate_rating_designs}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.3.2") {
+    utils::packageVersion("mfrmr") >= "0.4.0") {
   design <- create_rating_design(24, 3, c("A", "B"))
   sim <- simulate_rating_designs(
     compare_rating_designs(list(planned = design)),

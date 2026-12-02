@@ -1,3 +1,4 @@
 ^scripts$
 ^cran-comments\.md$
 ^\.github$
+^ShinyApp$

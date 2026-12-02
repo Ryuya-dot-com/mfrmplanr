@@ -78,7 +78,7 @@ if (requireNamespace('mfrmr', quietly = TRUE) &&
     sum(u[i] >= head(cumsum(w)/sum(w), -1L))
   }, integer(1))
   f <- mfrmr::mfrm_batch_fit(list(d), 'Person', c('Rater','Criterion'),
-                            'Score', method='MML', rating_min=0, rating_max=3)[[1L]]
+                            'Score', method='MML', population_sd=1, rating_min=0, rating_max=3)[[1L]]
   recovered <- coef(f, type='person')[paste0('Person:', people)]
   stopifnot(out$summary$Usable == 1L,
             abs(out$replicates$TruthLocationShift - .6) < 1e-12,

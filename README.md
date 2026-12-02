@@ -6,12 +6,17 @@ workload limit. For connected assignments, `simulate_rating_designs()` can
 compare expected examinee scoring error and the proportion of usable
 calibrations in an ordinal rating scale scenario.
 
-Assignment checks run in base R. Simulation uses `mfrmr` 0.3.2 or later for
-refitting; plots use `ggplot2`. Install these optional dependencies from CRAN:
+Assignment checks and discrete Bayesian network risk forecasts run in base R.
+Simulation and theoretical/diagnostic plot wrappers use `mfrmr` 0.4.0 or later;
+plots use `ggplot2` (and optional `plotly` for `interactive = TRUE`). Launch the
+bundled interactive planner with `mfrmplanr::launch_planner()`. Install `mfrmr`
+0.4.0 from GitHub and optional plotting/UI packages from CRAN:
 
 ```r
-install.packages(c("mfrmr", "ggplot2"), repos = "https://cran.r-project.org")
-packageVersion("mfrmr")  # 0.3.2 or later
+install.packages(c("remotes", "ggplot2", "shiny", "plotly", "knitr", "kableExtra"),
+                 repos = "https://cran.r-project.org")
+remotes::install_github("Ryuya-dot-com/mfrmr")
+packageVersion("mfrmr")  # 0.4.0 or later
 ```
 
 If the current binary is not yet available for your platform, use
