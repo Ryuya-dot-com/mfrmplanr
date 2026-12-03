@@ -39,6 +39,20 @@ compare_rating_designs(designs, budget = NULL,
   An object of class \code{mfrmplanr_designs} containing \code{overview},
   \code{designs}, \code{audits}, and declared facet names.
 }
+\details{
+In the overview, \code{EssayAssignments} counts distinct \code{Person} and
+\code{Rater} combinations. \code{SharedEssays} counts persons assigned to at
+least two raters. Multiple criterion scores from one rater count once for that
+person. With several tasks or occasions, two raters can share a person while
+scoring different performances. To check sharing of an individual performance,
+compare its assigned raters within the person, task and occasion that identify it.
+
+\code{Components} counts the groups connected through shared persons.
+The \code{raters} table in each design's audit gives group membership and
+workloads. A single connected group can still rely on very few assignments
+linking its parts. Use the allocation and the intended measurement model when
+evaluating precision.
+}
 \seealso{\code{\link{create_rating_design}}, \code{\link{simulate_rating_designs}}}
 \examples{
 linked <- expand.grid(Person = c("e1", "e2"), Rater = c("r1", "r2"),
@@ -47,4 +61,5 @@ split <- linked[c(1, 4, 5, 8), ]
 comparison <- compare_rating_designs(list(linked = linked, split = split),
                                      budget = 8, max_essays_per_rater = 2)
 summary(comparison)
+comparison$audits$split$raters
 }
