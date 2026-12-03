@@ -442,8 +442,7 @@ ui <- fluidPage(
             "Standalone script using 100% public ", tags$code("mfrmplanr"),
             " functions (suitable for OSF/Zenodo preregistrations, supplements, or high-replication batch runs)."
           ),
-          verbatimTextOutput("codeBlock"),
-          uiOutput("scriptDownloadLink")
+          uiOutput("scriptExport")
         )
       )
     )
@@ -1029,15 +1028,17 @@ server <- function(input, output, session) {
     )
   })
 
-  output$codeBlock <- renderText(code_text())
-
-  output$scriptDownloadLink <- renderUI({
+  output$scriptExport <- renderUI({
     # A static Pages site has no Shiny session route for downloads.
-    script <- enc2utf8(paste0(code_text(), "\n"))
+    code <- code_text()
+    script <- enc2utf8(paste0(code, "\n"))
     href <- paste0("data:text/plain;charset=utf-8,",
                    utils::URLencode(script, reserved = TRUE, repeated = TRUE))
-    tags$a(id = "downloadCode", class = "btn btn-default", href = href,
-           download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+    tagList(
+      tags$pre(code, id = "codeBlock"),
+      tags$a(id = "downloadCode", class = "btn btn-default", href = href,
+             download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+    )
   })
 }
 

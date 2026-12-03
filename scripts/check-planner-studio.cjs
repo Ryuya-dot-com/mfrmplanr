@@ -31,14 +31,23 @@ async function checkStudio(browserType, url) {
     await app.locator('#tabs a[data-value="Reproducible R Code"]').click();
     await app.locator("summary").filter({ hasText: "Advanced" }).click();
     await app.locator("#seed").fill("4121");
-    await app.locator("#seed").press("Tab");
+    await app.locator("summary").filter({ hasText: "Advanced" }).click();
     const code = app.locator("#codeBlock").filter({ hasText: "seed = 4121L" });
     await code.waitFor();
-    const expected = await code.textContent();
-    assert.match(expected, /%02d/);
+    // Record the displayed script at the click, including any intervening UI updates.
+    await code.evaluate(el => {
+      document.addEventListener("click", event => {
+        if (event.target.closest("#downloadCode")) {
+          window.plannerScriptAtClick = document.getElementById(el.id).textContent;
+        }
+      }, { capture: true, once: true });
+    });
     const ready = page.waitForEvent("download");
     await app.locator("#downloadCode").click();
     const download = await ready;
+    const expected = await code.evaluate(() => window.plannerScriptAtClick);
+    assert.match(expected, /seed = 4121L/);
+    assert.match(expected, /%02d/);
     assert.equal(download.suggestedFilename(), "run_mfrmplanr_design.R");
     assert.equal(await readFile(await download.path(), "utf8"), expected + "\n");
     console.log(browserType.name(), "rendered both networks and downloaded the displayed R script");
