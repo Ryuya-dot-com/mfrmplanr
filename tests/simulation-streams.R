@@ -64,3 +64,22 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
  file<-tempfile();saveRDS(y,file);restored<-readRDS(file);unlink(file)
  stopifnot(identical(y,restored))
 }
+
+# The column-wise category sampler preserves boundaries, row-specific steps and extreme logits.
+local({
+  draw <- mfrmplanr:::draw_rating_scale
+  stopifnot(identical(draw(rep(0, 5), c(0, 0, 0), c(0, .25, .5, .75, 1)),
+                      c(0L, 1L, 2L, 3L, 3L)))
+  eta <- c(-800, -.7, 0, .9, 800)
+  steps <- cbind(seq(-1, 1, length.out = 5), c(-.3, 0, .1, .6, 1))
+  u <- c(.99, .36, .72, .21, .01)
+  reference <- vapply(seq_along(eta), function(i) {
+    logits <- (0:2) * eta[i] - c(0, cumsum(steps[i, ]))
+    mass <- exp(logits - max(logits))
+    sum(u[i] >= cumsum(mass)[1:2] / sum(mass))
+  }, integer(1))
+  stopifnot(identical(draw(eta, steps, u), reference),
+            identical(draw(0, matrix(0, 1, 1), .5), 1L),
+            identical(draw(numeric(), matrix(numeric(), 0, 2), numeric()), integer()),
+            inherits(try(draw(eta, steps[-1, ], u), silent = TRUE), "try-error"))
+})

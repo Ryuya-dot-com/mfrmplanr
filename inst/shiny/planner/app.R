@@ -30,12 +30,65 @@ planner_plot <- function(fun, ...) {
   })
 }
 
+# Render outside the nested Shiny graphics callback in webR (WebKit stack limit).
+planner_bn_image <- function(model, alt, ...) {
+  file <- tempfile(fileext = ".png")
+  on.exit(unlink(file))
+  graph <- graphics::plot(model, ...)
+  shiny::plotPNG(function() print(graph), filename = file, width = 900, height = 410, res = 96)
+  notes <- attr(graph, "mfrmplanr_notes")
+  label <- "Generating model details"
+  if (inherits(model, "mfrmplanr_bn_risk")) {
+    label <- if (isTRUE(model$fitted)) "Simulation-updated forecast" else "Heuristic prior forecast"
+    notes <- c(notes, "The assignment fixes workload. MutualInfoTarget measures each node's association with TargetPrecisionMet.")
+  }
+  tagList(
+    tags$img(src = knitr::image_uri(file), alt = alt, style = "max-width:100%; height:auto;"),
+    tags$details(tags$summary(label), tags$ul(lapply(notes, tags$li)))
+  )
+}
+
+# Keep one roster snapshot per output. A request carries the revision and plan
+# visible at click time, so a reused plan name cannot export a different roster.
+planner_roster_download <- function(session, id, get_designs) {
+  registered <- list(designs = NULL, revision = 0L, url = "")
+  renderText({
+    designs <- tryCatch(get_designs(), shiny.silent.error = function(e) NULL)
+    if (identical(designs, registered$designs)) return(registered$url)
+    revision <- registered$revision + 1L
+    snapshot <- list(designs = designs, revision = as.character(revision))
+    url <- session$registerDataObj(id, snapshot, function(snapshot, request) {
+      query <- parseQueryString(request$QUERY_STRING)
+      plan <- query$plan
+      if (!identical(query$revision, snapshot$revision) ||
+          length(plan) != 1L || !plan %in% names(snapshot$designs)) {
+        return(httpResponse(409L, "text/plain", "The selected roster has changed."))
+      }
+      con <- rawConnection(raw(), "wb")
+      on.exit(close(con))
+      utils::write.csv(snapshot$designs[[plan]], con, row.names = FALSE)
+      filename <- sprintf("mfrmplanr_roster_%s.csv", plan)
+      httpResponse(200L, "text/csv", rawConnectionValue(con),
+                   list(`Content-Disposition` = sprintf('attachment; filename="%s"', filename),
+                        `Cache-Control` = "no-store"))
+    })
+    url <- if (length(designs)) paste0(url, "&revision=", revision) else ""
+    registered <<- list(designs = designs, revision = revision, url = url)
+    url
+  })
+}
+
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
     span(label_txt),
     tags$span(class = "help-tip", `data-tip` = tip_txt, "?")
   )
 }
+
+initial_bias_choices <- list(
+  bias_rater = paste0("r", 1:6),
+  bias_criterion = sprintf("Cr%02d", 1:4)
+)
 
 default_facet_catalog <- list(
   list(name = "Criterion", levels = 4L, sd = 0.30),
@@ -44,7 +97,15 @@ default_facet_catalog <- list(
   list(name = "Domain",    levels = 2L, sd = 0.25)
 )
 
+planner_progress_ui <- function(id) {
+  div(id = paste0(id, "_progress"), class = "planner-progress", hidden = NA,
+      span(class = "progress-detail", role = "status", `aria-live` = "polite"),
+      tags$progress(`aria-label` = "Estimation progress"),
+      span(class = "progress-time", role = "timer", `aria-live` = "off"))
+}
+
 ui <- fluidPage(
+  tags$head(tags$script(src = "planner-download.js"), tags$script(src = "planner-progress.js")),
   # Load Plotly before the first asynchronous widget can render.
   plotly::plot_ly()$dependencies,
   tags$head(tags$style(HTML("
@@ -60,6 +121,12 @@ ui <- fluidPage(
     details summary { cursor: pointer; font-weight: 600; color: #333; margin: 6px 0; }
     .compact-row { display: flex; gap: 10px; align-items: flex-end; }
     .compact-row > div { flex: 1; }
+    /* Keep the binding measurable so Shiny can enable it when a roster is ready. */
+    a[data-roster-select][href=''] { visibility: hidden; }
+    .planner-progress { margin: 8px 0; padding: 8px 12px; background: #eef5fb; border-left: 3px solid #0072b2; }
+    .planner-progress:not([hidden]) + [role=status] { visibility: hidden; }
+    .planner-progress progress { display: block; width: 100%; margin: 5px 0 2px; accent-color: #0072b2; }
+    .progress-time { font-variant-numeric: tabular-nums; }
     .action-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
     #summaryKable table { width: 100%; border-collapse: collapse; font-size: 13.2px; margin-bottom: 10px; }
     #summaryKable th, #summaryKable td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
@@ -202,20 +269,23 @@ ui <- fluidPage(
       ),
       conditionalPanel(
         condition = "input.model == 'PCM'",
-        uiOutput("stepFacetUI")
+        selectInput("step_facet", "PCM step-varying facet", choices = c("Criterion", "Rater"), selectize = FALSE)
       ),
-      selectInput(
-        "mml_population",
-        label_with_tip(
-          "MML population assumption",
-          "Controls whether MML estimates both mean and SD of examinee ability (default in mfrmr 0.4.0) or fixes SD = 1."
-        ),
-        choices = c(
-          "Estimate mean & SD (mfrmr 0.4.0 default)" = "estimate",
-          "Estimate mean, fix SD = 1" = "estimate_mean",
-          "Fixed standard normal N(0, 1)" = "fixed_standard_normal"
-        ),
-        selected = "estimate"
+      div(class = "compact-row",
+          div(sliderInput("mean_person", "Generating ability mean (logits)", min = -2, max = 2, value = 0, step = 0.1)),
+          div(sliderInput("sd_person", "Generating ability SD (logits)", min = 0.3, max = 2.5, value = 1, step = 0.1))),
+      conditionalPanel(
+        condition = "input.methods && input.methods.indexOf('MML') >= 0",
+        selectInput("mml_population", "Ability distribution used for MML",
+                    choices = c("Estimate mean and SD" = "estimate",
+                                "Estimate mean, fix SD" = "estimate_mean",
+                                "Fix mean at zero, estimate SD" = "estimate_sd",
+                                "Fix mean at zero and fix SD" = "fixed_normal"),
+                    selected = "estimate", selectize = FALSE),
+        conditionalPanel(condition = "['fixed_normal','estimate_mean'].includes(input.mml_population)",
+                         sliderInput("mml_fixed_sd", "Assumed MML SD (logits)", min = 0.3, max = 2.5,
+                                     value = 1, step = 0.1)),
+        helpText("MML integrates over this normal ability distribution. Keep the design, generating values and seed unchanged to fit different assumptions to the same ratings.")
       ),
       sliderInput(
         "target_rel",
@@ -290,7 +360,6 @@ ui <- fluidPage(
         ),
         div(
           class = "compact-row",
-          div(sliderInput("sd_person", "Person SD", min = 0.3, max = 2.5, value = 1.0, step = 0.1)),
           div(sliderInput("sd_rater", "Rater SD", min = 0.1, max = 1.5, value = 0.40, step = 0.05))
         ),
         div(
@@ -300,9 +369,20 @@ ui <- fluidPage(
         )
       ),
 
+      uiOutput("criterionOptions"),
+      checkboxGroupInput("measurement_reports", "Additional results",
+                         choices = c("Fair Average (common reference)" = "fair",
+                                     "Separation, Infit and Outfit" = "fit",
+                                     "Rater by criterion bias" = "bias")),
+      conditionalPanel("input.measurement_reports && input.measurement_reports.indexOf('bias') >= 0",
+        div(class = "compact-row",
+          div(selectInput("bias_rater", "Rater", choices = initial_bias_choices$bias_rater, selectize = FALSE)),
+          div(selectInput("bias_criterion", "Criterion", choices = initial_bias_choices$bias_criterion, selectize = FALSE))),
+        numericInput("bias_shift", "Target severity shift (logits; positive = harsher)", value = 0.5, step = 0.1)),
       actionButton("run_btn", "Run Simulation", class = "btn-primary", disabled = TRUE,
-                   onclick = "this.textContent = 'Running…'",
+                   `data-planner-run` = "ratings",
                    style = "width:100%; font-weight:600; margin-top:8px;"),
+      planner_progress_ui("run_btn"),
       div(role = "status", textOutput("runStatus"))
     ),
 
@@ -337,7 +417,8 @@ ui <- fluidPage(
               selected = "information"
             )),
             div(style = "margin-bottom: 15px;",
-                downloadButton("downloadPreRoster", "Download Assignment Roster (.csv)"))
+                downloadButton("downloadPreRoster", "Download Assignment Roster (.csv)", `data-planner-download` = "csv",
+                               `data-roster-select` = "preview_design"))
           ),
           plotlyOutput("preDesignPlotly", height = "420px")
         ),
@@ -352,15 +433,22 @@ ui <- fluidPage(
             tags$strong("Borderline"), " = point estimate passes, but 95% MC interval crosses a threshold (or < 15 reps — increase Replications to confirm); ",
             tags$strong("Scale Ratio"), " near 1.00 indicates unbiased logit scaling (> 1.10 signals small-sample JML expansion)."
           ),
+          textOutput("populationSummary"),
           htmlOutput("summaryKable"),
+          uiOutput("criterionSummary"),
+          uiOutput("biasSummary"),
           br(),
           uiOutput("downloadSummaryUI")
+        ),
+        tabPanel(
+          "Fair Average & fit",
+          uiOutput("measurementReports")
         ),
         tabPanel(
           "Trade-off & mfrmr Diagnostics",
           br(),
           radioButtons(
-            "sec_metric", "Lower-panel trade-off metric (bars show +/- 1.96 MCSE)",
+            "sec_metric", "Lower-panel metric",
             choices = c(
               "Rater RMSE (logits)" = "MeanRaterRMSE",
               "Person RMSE (logits)" = "MeanPersonRMSE",
@@ -370,7 +458,7 @@ ui <- fluidPage(
             selected = "MeanRaterRMSE", inline = TRUE
           ),
           plotlyOutput("tradeoffPlotly", height = "460px"),
-          downloadButton("downloadPlot", "Download Publication PNG (300 dpi)"),
+          downloadButton("downloadPlot", "Download Publication PNG (300 dpi)", `data-planner-download` = "png"),
           hr(),
           h4("Representative Replicate Diagnostic Wrapper (mfrmr 0.4.0)"),
           div(
@@ -399,8 +487,8 @@ ui <- fluidPage(
             div(radioButtons(
               "bn_view_mode", "Network view",
               choices = c(
-                "Operational Failure-Cascade BN (Use Case B)" = "risk",
-                "Psychometric & Halo Generating DAG (Use Case A)" = "generator"
+                "Operational risk" = "risk",
+                "Rating generation" = "generator"
               ),
               selected = "risk", inline = TRUE
             )),
@@ -416,14 +504,27 @@ ui <- fluidPage(
             ))
           ),
           uiOutput("bnEstimatorUI"),
-          p(
-            style = "color:#475569; font-size:0.88em;",
-            "The assignment fixes the workload state. In Operational Risk view, ", tags$code("MutualInfoTarget"),
-            " quantifies how strongly each node drives ", tags$code("TargetPrecisionMet"),
-            " (aligned directly with your Target r\u00b2 and Max. Rater RMSE sliders after simulation)."
-          ),
-          plotOutput("bnPlot", height = "410px"),
+          uiOutput("bnPlot"),
           tableOutput("bnQueryTable")
+        ),
+        tabPanel(
+          "Meta-analysis design",
+          p("Each independent study uses a common task, two criteria (A and B) and known steps -1, 0, 1. Each assigned rater scores both criteria on one response per person."),
+          fluidRow(column(4, numericInput("meta_k", "Studies", 8, min=2, step=1)),
+                   column(4, numericInput("meta_ipd", "Studies supplying IPD", 4, min=2, step=1)),
+                   column(4, numericInput("meta_n", "Persons per study", 32, min=2, step=1))),
+          fluidRow(column(4, numericInput("meta_raters", "Raters per study", 4, min=1, step=1)),
+                   column(4, numericInput("meta_depth", "Raters per response", 2, min=1, step=1)),
+                   column(4, numericInput("meta_reps", "Meta-analysis replications", 5, min=1, step=1))),
+          fluidRow(column(4, numericInput("meta_mu","Mean A minus B (logits)",0.4,step=.1)),
+                   column(4, numericInput("meta_tau","Between-study SD (logits)",0.3,min=0,step=.1)),
+                   column(4, numericInput("meta_goal","Target half-width (logits)",0.2,min=0,step=.05))),
+          selectInput("meta_selection","IPD availability",c("Random"="random","Related to the true study effect"="effect_related")),
+          p("95% equal-tailed intervals. Priors on the mean and SD are normal(0, 1) and half-normal(0, 0.5). Uses the sidebar seed. Positive A minus B means A is harder."),
+          actionButton("meta_run","Run meta-analysis simulation", disabled = TRUE, `data-planner-run` = "meta"),
+          planner_progress_ui("meta_run"),
+          div(role="status",textOutput("metaStatus")), tableOutput("metaSummary"),
+          tableOutput("metaPaired"), uiOutput("metaDownload")
         ),
         tabPanel(
           "Reproducible R Code",
@@ -433,8 +534,7 @@ ui <- fluidPage(
             "Standalone script using 100% public ", tags$code("mfrmplanr"),
             " functions (suitable for OSF/Zenodo preregistrations, supplements, or high-replication batch runs)."
           ),
-          verbatimTextOutput("codeBlock"),
-          downloadButton("downloadCode", "Download Script (.R)")
+          uiOutput("scriptExport")
         )
       )
     )
@@ -586,18 +686,24 @@ server <- function(input, output, session) {
     mfrmplanr:::planner_normalize_facets(do.call(rbind, rows))
   })
 
-  output$stepFacetUI <- renderUI({
-    ef <- extra_facets_df()
-    choices <- c(ef$name, "Rater")
-    selectInput("step_facet", "PCM step-varying facet", choices = choices, selected = choices[1L])
-  })
+  step_facet_choices <- reactiveVal(c("Criterion", "Rater"))
+  observe({ step_facet_choices(c(extra_facets_df()$name, "Rater")) })
+  selected_step_facet <- function(choices) {
+    selected <- input$step_facet
+    if (length(selected) == 1L && selected %in% choices) selected else choices[1L]
+  }
+  observeEvent(step_facet_choices(), {
+    choices <- step_facet_choices()
+    updateSelectInput(session, "step_facet", choices = choices, selected = selected_step_facet(choices))
+  }, ignoreInit = TRUE)
 
   current_p_vals <- reactive({
     mfrmplanr:::planner_p_candidates(input$p_range %||% c(30L, 90L), input$p_points %||% 3L)
   })
 
-  planned_cells <- reactive({
-    p <- as.double(current_p_vals())
+  # A nested reactive here can exhaust WebKit's stack during the first preview.
+  planned_cells <- function(p_vals = current_p_vals(), facets = extra_facets_df()) {
+    p <- as.double(p_vals)
     r <- input$n_rater %||% 6L
     k <- min(input$raters_per_person %||% 2L, r)
     assignments <- switch(input$topology %||% "spiral",
@@ -612,20 +718,104 @@ server <- function(input, output, session) {
       },
       p * k
     )
-    assignments * prod(as.double(extra_facets_df()$levels))
-  })
+    assignments * prod(as.double(facets$levels))
+  }
   limit_message <- "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use Reproducible R Code."
   current_comparison <- reactive({
-    validate(need(max(planned_cells()) <= 25000, limit_message))
+    p_vals <- current_p_vals()
+    facets <- extra_facets_df()
+    sizes <- planned_cells(p_vals, facets)
+    validate(need(max(sizes) <= 25000, limit_message))
     mfrmplanr:::planner_build_comparison(
-      p_vals = current_p_vals(),
+      p_vals = p_vals,
       n_rater = input$n_rater %||% 6L,
       topology = input$topology %||% "spiral",
       raters_per_examinee = input$raters_per_person %||% 2L,
       anchor_examinees = input$anchor_persons %||% 6L,
-      extra_df = extra_facets_df()
+      extra_df = facets
     )
   })
+
+  criterion_levels <- reactive({
+    ef <- extra_facets_df()
+    n <- ef$levels[ef$name == "Criterion"]
+    if (length(n) && n >= 2L) sprintf("Cr%02d",seq_len(n)) else character()
+  })
+  # An unnecessary update can arrive after a user has already picked another cell.
+  sent_bias_choices <- initial_bias_choices
+  update_bias_choices <- function(id, choices) {
+    if (identical(choices, sent_bias_choices[[id]])) return()
+    sent_bias_choices[[id]] <<- choices
+    selected <- input[[id]]
+    if (length(selected) != 1L || !selected %in% choices) selected <- head(choices, 1L)
+    updateSelectInput(session, id, choices = choices, selected = selected)
+  }
+  observeEvent(input$n_rater, {
+    update_bias_choices("bias_rater", paste0("r", seq_len(input$n_rater)))
+  })
+  observeEvent(criterion_levels(), {
+    update_bias_choices("bias_criterion", criterion_levels())
+  }, ignoreNULL = FALSE)
+  selected_bias <- function() {
+    if (!"bias" %in% input$measurement_reports) return(NULL)
+    validate(need(length(input$bias_rater) && length(input$bias_criterion) && nzchar(input$bias_criterion),
+                  "Select a rater and a criterion for bias screening."),
+             need(isTRUE(is.finite(input$bias_shift) && input$bias_shift != 0), "Enter a nonzero severity shift."))
+    list(rater = input$bias_rater, criterion = input$bias_criterion, shift = input$bias_shift)
+  }
+  output$biasSummary <- renderUI({
+    x <- req(result())$bias_report
+    if (is.null(x)) return(NULL)
+    tagList(h4("Rater by criterion bias"),
+      p(sprintf("%s × %s, severity shift %+.2f logits. Holm screening at 5%% across scheduled cells. Rates use complete, evaluable screens.", x$Rater[1], x$Criterion[1], x$Shift[1])),
+      if (!is.null(result()$simulation$settings$bn_model))
+        p("Both screening conditions use additive ratings with the same observed roster. The main simulation retains the selected BN effects."),
+      div(style = "overflow-x:auto", tableOutput("biasTable")),
+      downloadButton("biasCSV", "Bias comparison (.csv)", `data-planner-download` = "csv"))
+  })
+  output$biasTable <- renderTable({
+    x <- req(result()$bias_report)
+    rate <- function(events, eligible, value) ifelse(eligible > 0L, sprintf("%d/%d (%.1f%%)", events, eligible, 100 * value), "0/0 (unavailable)")
+    data.frame(Design = x$Design, `Target ratings` = x$TargetRatings, `Family cells` = x$FamilyCells,
+      `Planned reps` = x$PlannedReplicates,
+      `Target detected (shifted)` = rate(x$TargetDetections, x$TargetEvaluable, x$DetectionRate),
+      `Any false flag (null)` = rate(x$NullFalseFlags, x$NullEvaluable, x$FamilywiseError), check.names = FALSE)
+  }, digits = 0)
+  output$biasCSV <- downloadHandler("mfrmplanr_bias_comparison.csv",
+    content = function(file) utils::write.csv(req(result()$bias_report), file, row.names = FALSE), contentType = "text/csv")
+  output$criterionOptions <- renderUI({
+    ids <- criterion_levels()
+    if (!length(ids)) return(NULL)
+    tagList(checkboxInput("report_criterion","Plan a criterion difficulty contrast",FALSE),
+      conditionalPanel("input.report_criterion",
+        selectInput("criterion_first","First criterion",ids,selected=ids[1L]),
+        selectInput("criterion_second","Subtract criterion",ids,selected=ids[2L]),
+        numericInput("criterion_goal","Target interval half-width (logits)",.2,min=0,step=.05)))
+  })
+  criterion_pair <- reactive({
+    ids <- criterion_levels()
+    if (!isTRUE(input$report_criterion) || !length(ids)) return(NULL)
+    pair <- c(input$criterion_first %||% ids[1L],input$criterion_second %||% ids[2L])
+    if (!all(pair %in% ids)) stop("Choose two levels in the current design.")
+    pair
+  })
+  output$criterionSummary <- renderUI({
+    sim <- req(result())$simulation
+    if (is.null(sim$contrast_intervals)) return(NULL)
+    tagList(h4("Criterion contrast precision"),tableOutput("criterionIntervals"),
+            tableOutput("criterionAttainment"))
+  })
+  output$criterionIntervals <- renderTable({
+    sim <- req(result())$simulation
+    req(sim$contrast_intervals)
+    summary(sim,type="contrasts")[c("Design","Contrast","Planned","Converged","Provided","Covered",
+      "ConditionalCoverage","ProvidedAndCoveredRate","Bias","MeanHalfWidth")]
+  }, digits=3)
+  output$criterionAttainment <- renderTable({
+    sim <- req(result())$simulation
+    req(sim$contrast_intervals)
+    summary(sim,type="precision",metric="contrast_half_width",targets=input$criterion_goal %||% .2)
+  }, digits=3)
 
   current_params <- reactive({
     comp <- current_comparison()
@@ -635,7 +825,7 @@ server <- function(input, output, session) {
       comparison = comp,
       n_cat = input$n_cat %||% 5L,
       model = input$model %||% "RSM",
-      step_facet = input$step_facet,
+      step_facet = selected_step_facet(c(ef$name, "Rater")),
       rater_sd = input$sd_rater %||% 0.40,
       facet_sds = f_sds,
       seed = input$seed %||% 2026L
@@ -664,24 +854,22 @@ server <- function(input, output, session) {
     )
   })
 
+  # Rebuilding the same options can reset a selection just before a download.
+  preview_plans <- reactiveVal(NULL)
+  observe({
+    plans <- tryCatch(names(current_comparison()$designs), shiny.silent.error = function(e) NULL)
+    preview_plans(plans)
+  })
   output$previewDesignUI <- renderUI({
-    comp <- current_comparison()
-    nms <- names(comp$designs)
-    selectInput("preview_design", "Candidate design to inspect / export", choices = nms, selected = nms[1L])
+    plans <- req(preview_plans())
+    selected <- isolate(input$preview_design) %||% plans[1L]
+    if (!selected %in% plans) selected <- plans[1L]
+    selectInput("preview_design", "Candidate design to inspect / export", choices = plans, selected = selected)
   })
 
-  output$downloadPreRoster <- downloadHandler(
-    filename = function() {
-      comp <- current_comparison()
-      dsn <- input$preview_design %||% names(comp$designs)[1L]
-      sprintf("mfrmplanr_roster_%s.csv", dsn)
-    },
-    content = function(file) {
-      comp <- current_comparison()
-      dsn <- input$preview_design %||% names(comp$designs)[1L]
-      if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
-      utils::write.csv(comp$designs[[dsn]], file, row.names = FALSE)
-    }
+  output$downloadPreRoster <- planner_roster_download(
+    session, "downloadPreRoster",
+    function() current_comparison()$designs
   )
 
   output$preAuditTable <- renderTable({
@@ -743,7 +931,22 @@ server <- function(input, output, session) {
     res
   })
   running <- reactiveVal(FALSE)
-  session$onFlushed(function() updateActionButton(session, "run_btn", disabled = FALSE), once = TRUE)
+  session$onFlushed(function() {
+    updateActionButton(session, "run_btn", disabled = FALSE)
+    updateActionButton(session, "meta_run", disabled = FALSE)
+  }, once = TRUE)
+  progress_for <- function(id) {
+    function(completed, total, detail) {
+      session$sendCustomMessage("planner-progress", list(id = id, completed = completed,
+                                                          total = total, detail = detail))
+    }
+  }
+  end_progress <- function(id) session$sendCustomMessage("planner-progress", list(id = id, finished = TRUE))
+  assumed_sd <- function() {
+    if ("MML" %in% input$methods &&
+        (input$mml_population %||% "estimate") %in% c("fixed_normal", "estimate_mean"))
+      input$mml_fixed_sd %||% 1
+  }
   run_status <- reactiveVal("")
   output$runStatus <- renderText(run_status())
 
@@ -751,6 +954,7 @@ server <- function(input, output, session) {
     if (running()) return()
     result(NULL)
     failed <- function(e) {
+      end_progress("run_btn")
       running(FALSE)
       run_status(paste("Simulation could not finish.", conditionMessage(e)))
       updateActionButton(session, "run_btn", label = "Run Simulation", disabled = FALSE)
@@ -776,7 +980,11 @@ server <- function(input, output, session) {
         criterion_difficulty = pr$criterion_difficulty,
         facet_effects = pr$facet_effects,
         step_facet = pr$step_facet,
+        criterion_contrasts = mfrmplanr:::planner_criterion_weights(criterion_pair()),
         nsim = as.integer(input$reps %||% 20L),
+        progress = progress_for("run_btn"),
+        ability_mean = input$mean_person %||% 0,
+        mml_fixed_sd = assumed_sd(),
         ability_sd = input$sd_person %||% 1.0,
         rating_min = pr$rating_min,
         threads = if (is_webr) 1L else as.integer(input$threads %||% 2L),
@@ -784,6 +992,9 @@ server <- function(input, output, session) {
         method = input$methods,
         rater_panel = input$rater_panel %||% "fixed",
         seed = as.integer(input$seed %||% 2026L),
+        bias_target = selected_bias(),
+        reference_plan = if ("fair" %in% input$measurement_reports) "equal_common",
+        keep_diagnostics = "fit" %in% input$measurement_reports,
         keep_scores = TRUE,
         bn_model = bn_gen,
         bn_risk = bn_rsk
@@ -797,7 +1008,17 @@ server <- function(input, output, session) {
         if (session$isClosed()) return()
         tryCatch({
           sim <- do.call(simulate_rating_designs, args)
-          result(list(simulation = sim, bn_gen = bn_gen, base_comp = comp))
+          # Summarize here, outside the nested WebKit/Shiny render callbacks.
+          res <- list(simulation = sim, bn_gen = bn_gen, base_comp = comp)
+          if (!is.null(sim$bias_screen)) res$bias_report <- summary(sim, type = "bias")
+          if (!is.null(sim$settings$reference_plan)) res$fair_report <- summary(sim, type = "fair_average")
+          if (!is.null(sim$diagnostics)) {
+            plugin <- summary(sim, type = "diagnostics")
+            posterior <- summary(sim, type = "diagnostics", fit_basis = "posterior")
+            res$fit_metrics <- rbind(plugin, posterior[posterior$Metric %in% c("PostInfit", "PostOutfit"), ])
+          }
+          result(res)
+          end_progress("run_btn")
           running(FALSE)
           run_status("Simulation complete. Results are in Decision Summary.")
           updateTabsetPanel(session, "tabs", selected = "Decision Summary")
@@ -808,6 +1029,53 @@ server <- function(input, output, session) {
     }, error = failed)
   })
 
+  meta_result <- reactiveVal(NULL)
+  meta_running <- reactiveVal(FALSE)
+  meta_status <- reactiveVal("")
+  output$metaStatus <- renderText(meta_status())
+  observeEvent(input$meta_run, {
+    if (meta_running()) return()
+    k <- input$meta_k
+    meta_result(NULL)
+    fail <- function(e) {
+      end_progress("meta_run")
+      meta_running(FALSE)
+      meta_status(paste("Simulation could not finish.", conditionMessage(e)))
+      updateActionButton(session,"meta_run",label="Run meta-analysis simulation",disabled=FALSE)
+    }
+    tryCatch({
+      if (!mfrmplanr:::whole_number(k) || k<2) stop("Enter at least two studies.")
+      args <- list(studies=data.frame(persons=rep(input$meta_n,k),raters=input$meta_raters,
+        raters_per_response=input$meta_depth),nsim=input$meta_reps,ipd_studies=input$meta_ipd,
+        selection=input$meta_selection,mu=input$meta_mu,tau=input$meta_tau,
+        target_half_width=input$meta_goal,seed=input$seed %||% 2026L, progress=progress_for("meta_run"))
+      meta_running(TRUE)
+      meta_status("Fitting independent studies and comparing AD and IPD…")
+      updateActionButton(session,"meta_run",label="Running…",disabled=TRUE)
+      run <- function() {
+        if (session$isClosed()) return()
+        tryCatch({
+          meta_result(do.call(simulate_meta_design,args))
+          meta_status("Simulation complete. Mu is the average difficulty contrast and Tau is its between-study SD.")
+          end_progress("meta_run")
+          meta_running(FALSE)
+          updateActionButton(session,"meta_run",label="Run meta-analysis simulation",disabled=FALSE)
+        },error=fail)
+      }
+      if (is_webr) later::later(run) else run()
+    },error=fail)
+  })
+  output$metaSummary <- renderTable(req(meta_result())$summary[c("Method","Target","K","Planned",
+    "Provided","Bias","ConditionalCoverage","ProvidedAndCoveredRate","MeanHalfWidth","AvailableAndMetRate")],digits=3)
+  output$metaPaired <- renderTable(req(meta_result())$paired_summary,digits=3)
+  output$metaDownload <- renderUI({
+    req(meta_result())
+    downloadButton("metaRDS", "Download settings, studies and results", `data-planner-download` = "rds")
+  })
+  output$metaRDS <- downloadHandler(
+    filename = "meta-design.rds", contentType = "application/octet-stream",
+    content = function(file) saveRDS(req(meta_result()), file)
+  )
   output$decisionBanner <- renderUI({
     if (input$run_btn == 0L) {
       return(div(
@@ -855,6 +1123,75 @@ server <- function(input, output, session) {
     }
   })
 
+  output$populationSummary <- renderText({
+    settings <- req(result())$simulation$settings
+    req("MML" %in% settings$method)
+    assumption <- switch(settings$mml_population,
+      estimate = "mean and SD estimated",
+      estimate_sd = "mean fixed at zero, SD estimated",
+      estimate_mean = sprintf("mean estimated, SD fixed at %g", settings$mml_fixed_sd),
+      sprintf("mean fixed at zero, SD fixed at %g", settings$mml_fixed_sd))
+    sprintf("Generated ability: normal, mean %g, SD %g. Fitted MML population: %s.",
+            settings$ability_mean, settings$ability_sd, assumption)
+  })
+
+  output$measurementReports <- renderUI({
+    sim <- result()$simulation
+    fair <- !is.null(sim$settings$reference_plan)
+    diagnostics <- sim$diagnostics
+    if (!fair && is.null(diagnostics)) {
+      return(p("Choose Fair Average or Separation, Infit and Outfit under Additional results, then run the simulation."))
+    }
+    tagList(
+      if (fair) tagList(h4("Fair Average"),
+        p(sprintf("Expected rubric scores for the same %d equally weighted reference cells in every candidate. Errors are in rubric points. Intervals condition on the fitted calibration.",
+                  nrow(sim$settings$reference_plan))),
+        if (!is.null(sim$settings$bn_model))
+          p("The reference truth sets subskill, halo and workload offsets to zero."),
+        div(style = "overflow-x:auto", tableOutput("fairTable")),
+        downloadButton("fairCSV", "Fair Average summary (.csv)", `data-planner-download` = "csv")),
+      if (!is.null(diagnostics)) tagList(h4("Separation, Infit and Outfit"),
+        selectInput("diagnostic_facet", "Facet", choices = unique(diagnostics$measures$Facet),
+                    selected = "Rater", selectize = FALSE),
+        selectInput("fit_basis", "Infit and Outfit basis",
+                    choices = c("Plug-in" = "plugin", "Posterior-integrated (MML)" = "posterior"),
+                    selectize = FALSE),
+        p("Person separation describes distinguishable ability differences. Rater separation describes distinguishable severity differences. Model uses model SEs, and Real uses misfit-adjusted SEs."),
+        p("Separation is summarized per replicate. Fit means average levels within replicate. Outside counts use finite level values below 0.70 or above 1.30 in inference-ready fits."),
+        div(style = "overflow-x:auto", tableOutput("diagnosticTable")),
+        downloadButton("diagnosticCSV", "All facets and both fit bases (.csv)", `data-planner-download` = "csv")),
+      p(downloadButton("measurementRDS", "Full simulation and level results (.rds)", `data-planner-download` = "rds"))
+    )
+  })
+  fair_report <- function() req(result()$fair_report)
+  fit_report <- function() {
+    x <- req(result()$fit_metrics)
+    basis <- input$fit_basis %||% "plugin"
+    x[is.na(x$LowerLimit) | x$Basis == basis, , drop = FALSE]
+  }
+  output$fairTable <- renderTable({
+    x <- fair_report()
+    data.frame(Design = x$Design, `Complete / planned` = paste(x$CompleteReplicates, x$PlannedReplicates, sep = "/"),
+      RMSE = x$MeanRMSE, Bias = x$MeanBias,
+      `Intervals / scores planned` = paste(x$IntervalsProvided, x$PlannedScores, sep = "/"),
+      `Covered / provided` = x$ConditionalCoverage, `Covered / planned` = x$ProvidedAndCoveredRate,
+      check.names = FALSE)
+  }, digits = 3, na = "—")
+  output$diagnosticTable <- renderTable({
+    x <- fit_report()
+    x <- x[x$Facet == (input$diagnostic_facet %||% "Rater"), , drop = FALSE]
+    data.frame(Design = x$Design, Metric = x$Metric,
+      `Reps evaluated / planned` = paste(x$EvaluatedReplicates, x$PlannedReplicates, sep = "/"),
+      `Values evaluated / planned` = paste(x$EvaluatedValues, x$PlannedValues, sep = "/"),
+      Mean = x$Mean, MCSE = x$MCSE, `Outside fraction` = x$OutsideRate, check.names = FALSE)
+  }, digits = 3, na = "—")
+  output$fairCSV <- downloadHandler("mfrmplanr_fair_average.csv",
+    content = function(file) utils::write.csv(fair_report(), file, row.names = FALSE), contentType = "text/csv")
+  output$diagnosticCSV <- downloadHandler("mfrmplanr_diagnostics.csv",
+    content = function(file) utils::write.csv(req(result()$fit_metrics), file, row.names = FALSE), contentType = "text/csv")
+  output$measurementRDS <- downloadHandler("mfrmplanr_simulation.rds",
+    content = function(file) saveRDS(req(result())$simulation, file), contentType = "application/octet-stream")
+
   output$summaryKable <- renderUI({
     req(input$run_btn > 0L)
     HTML(mfrmplanr:::planner_format_kable(sim_res()$ranking))
@@ -864,33 +1201,27 @@ server <- function(input, output, session) {
     req(input$run_btn > 0L)
     res <- sim_res()
     base_plans <- unique(res$ranking$BaseDesign)
+    selected <- isolate(input$roster_plan_select)
+    if (length(selected) != 1L || !selected %in% base_plans) selected <- base_plans[1L]
     div(
       class = "action-bar",
-      div(downloadButton("downloadCSV", "Download Summary Table (.csv)")),
-      div(selectInput("roster_plan_select", "Assignment roster plan", choices = base_plans, selected = base_plans[1L])),
+      div(downloadButton("downloadCSV", "Download Summary Table (.csv)", `data-planner-download` = "csv")),
+      div(selectInput("roster_plan_select", "Assignment roster plan", choices = base_plans, selected = selected)),
       div(style = "margin-bottom: 15px;",
-          downloadButton("downloadPostRoster", "Download Selected Assignment Roster (.csv)"))
+          downloadButton("downloadPostRoster", "Download Selected Assignment Roster (.csv)", `data-planner-download` = "csv",
+                               `data-roster-select` = "roster_plan_select"))
     )
   })
 
   output$downloadCSV <- downloadHandler(
     filename = function() sprintf("mfrmplanr_summary_%s.csv", format(Sys.Date(), "%Y%m%d")),
-    content = function(file) utils::write.csv(sim_res()$ranking, file, row.names = FALSE)
+    content = function(file) utils::write.csv(sim_res()$ranking, file, row.names = FALSE),
+    contentType = "text/csv"
   )
 
-  output$downloadPostRoster <- downloadHandler(
-    filename = function() {
-      res <- sim_res()
-      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
-      sprintf("mfrmplanr_roster_%s.csv", pl)
-    },
-    content = function(file) {
-      res <- sim_res()
-      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
-      designs <- res$base_comp$designs
-      if (!pl %in% names(designs)) pl <- names(designs)[1L]
-      utils::write.csv(designs[[pl]], file, row.names = FALSE)
-    }
+  output$downloadPostRoster <- planner_roster_download(
+    session, "downloadPostRoster",
+    function() req(result())$base_comp$designs
   )
 
   output$tradeoffPlotly <- renderPlotly({
@@ -908,6 +1239,7 @@ server <- function(input, output, session) {
 
   output$downloadPlot <- downloadHandler(
     filename = function() sprintf("mfrmplanr_tradeoff_%s.png", format(Sys.Date(), "%Y%m%d")),
+    contentType = "image/png",
     content = function(file) {
       res <- sim_res()
       p <- mfrmplanr:::planner_tradeoff_ggplot(
@@ -970,7 +1302,7 @@ server <- function(input, output, session) {
     evidence
   })
 
-  output$bnPlot <- renderPlot({
+  output$bnPlot <- renderUI({
     pal <- input$palette %||% "okabe_ito"
     if (identical(input$bn_view_mode, "generator")) {
       comp <- current_comparison()
@@ -982,14 +1314,15 @@ server <- function(input, output, session) {
         workload_drift = input$workload_drift %||% 0,
         include_baseline_dag = TRUE
       )
-      return(plot(bn_g, palette = pal))
+      return(planner_plot(planner_bn_image, bn_g, alt = "Psychometric and halo generating network", palette = pal))
     }
     res <- if (is.null(result())) NULL else sim_res()
     bn_obj <- if (is.null(res)) bn_operational_risk() else res$bn_post
     comp <- if (is.null(res)) current_comparison() else res$base_comp
     dsn <- input$preview_design %||% names(comp$designs)[1L]
     if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
-    plot(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
+    planner_plot(planner_bn_image, bn_obj, alt = "Operational risk network",
+                 evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
   })
 
   output$bnQueryTable <- renderTable({
@@ -1021,19 +1354,25 @@ server <- function(input, output, session) {
     q[, c("Node", "State", "Prior", "Posterior", "Shift", "MutualInfoTarget")]
   })
 
-  code_text <- reactive({
+  # Its sole output already tracks the inputs; another reactive layer can
+  # exhaust webR's WebKit stack when a facet slider changes.
+  code_text <- function() {
+    validate(need(length(input$methods) > 0L, "Select at least one estimator."))
+    ef <- extra_facets_df()
     mfrmplanr:::planner_generate_code(
       p_vals = current_p_vals(),
       n_rater = input$n_rater %||% 6L,
       topology = input$topology %||% "spiral",
       raters_per_examinee = input$raters_per_person %||% 2L,
       anchor_examinees = input$anchor_persons %||% 6L,
-      extra_df = extra_facets_df(),
+      extra_df = ef,
       n_cat = input$n_cat %||% 5L,
-      methods = input$methods %||% c("MML", "JML"),
+      methods = input$methods,
       model = input$model %||% "RSM",
-      step_facet = input$step_facet,
+      step_facet = selected_step_facet(c(ef$name, "Rater")),
       reps = input$reps %||% 20L,
+      ability_mean = input$mean_person %||% 0,
+      mml_fixed_sd = assumed_sd(),
       sd_person = input$sd_person %||% 1.0,
       sd_rater = input$sd_rater %||% 0.40,
       rater_panel = input$rater_panel %||% "fixed",
@@ -1044,16 +1383,24 @@ server <- function(input, output, session) {
       halo_sd = input$halo_sd %||% 0,
       workload_drift = input$workload_drift %||% 0,
       use_bn_missingness = isTRUE(input$use_bn_missingness),
+      bias_target = selected_bias(), measurement_reports = input$measurement_reports, fit_basis = input$fit_basis %||% "plugin",
+      criterion_pair = criterion_pair(), contrast_half_width = input$criterion_goal %||% .2,
       seed = input$seed %||% 2026L
     )
+  }
+
+  output$scriptExport <- renderUI({
+    # A static Pages site has no Shiny session route for downloads.
+    code <- code_text()
+    script <- enc2utf8(paste0(code, "\n"))
+    href <- paste0("data:text/plain;charset=utf-8,",
+                   utils::URLencode(script, reserved = TRUE, repeated = TRUE))
+    tagList(
+      tags$pre(code, id = "codeBlock"),
+      tags$a(id = "downloadCode", class = "btn btn-default", href = href,
+             download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+    )
   })
-
-  output$codeBlock <- renderText(code_text())
-
-  output$downloadCode <- downloadHandler(
-    filename = function() "run_mfrmplanr_design.R",
-    content = function(file) writeLines(code_text(), con = file)
-  )
 }
 
 shinyApp(ui = ui, server = server)

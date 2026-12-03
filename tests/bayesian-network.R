@@ -68,8 +68,21 @@ stopifnot(pred$P_Connected[1L] == 0,
 
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   pg <- plot(bn_gen)
-  pr <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"))
+  pr <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r)
   stopifnot(inherits(pg, "ggplot"), inherits(pr, "ggplot"))
+  for (p in list(pg, pr)) {
+    stopifnot(is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption))
+  }
+  notes <- attr(pr, "mfrmplanr_notes")
+  stopifnot(any(grepl("Criterion", attr(pg, "mfrmplanr_notes"))),
+            any(grepl(paste("Candidate:", comp_r$overview$Design[1L]), notes, fixed = TRUE)),
+            any(grepl("CalibrationReady=not_ready", notes, fixed = TRUE)),
+            any(grepl("Heuristic prior", notes)))
+  if (requireNamespace("plotly", quietly = TRUE)) {
+    w <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r,
+              interactive = TRUE)
+    stopifnot(is.null(w$x$layout$title), identical(attr(w, "mfrmplanr_notes"), notes))
+  }
   ggplot2::ggplot_build(pg)
   ggplot2::ggplot_build(pr)
 }

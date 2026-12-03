@@ -198,7 +198,8 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
     )
     basis_note <- paste("Design:", design, "(examinee", p1, "assigned rating plan)")
   }
-  p <- graphics::plot(info, type = type, palette = palette, base_size = base_size, ...)
+  p <- graphics::plot(info, type = type, palette = palette, base_size = base_size, ...) +
+    ggplot2::theme_bw(base_size = base_size)
   notes <- c(basis_note, attr(p, "mfrm_notes"))
   attr(p, "mfrm_notes") <- notes
   attr(p, "mfrmplanr_notes") <- notes
@@ -353,8 +354,7 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
                                    Anchor = unname(st$rater_anchors[keep_a]), stringsAsFactors = FALSE) else NULL
   } else NULL
 
-  pop_formula_arg <- if (method_use == "MML" && pop_mode %in% c("estimate", "estimate_mean")) ~ 1 else NULL
-  pop_sd_arg <- if (method_use == "MML" && pop_mode %in% c("fixed_standard_normal", "estimate_mean")) 1 else NULL
+  population <- mml_fit_population(pop_mode, st$mml_fixed_sd)
 
   suppressWarnings(mfrmr::fit_mfrm(
     data = dat,
@@ -366,8 +366,8 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
     person_score = if (st$person_score %in% c("auto", "EAP", "WLE")) st$person_score else "auto",
     step_facet = st$step_facet,
     anchors = anc_df,
-    population_formula = pop_formula_arg,
-    population_sd = pop_sd_arg,
+    population_formula = population$formula,
+    population_sd = population$sd,
     rating_min = st$rating_min,
     rating_max = rating_max
   ))
@@ -403,13 +403,11 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
     wf <- mfrmr::step_mfrm_measure(wf, model = fit$model, method = fit$method)
     wf <- mfrmr::step_mfrm_gtheory(wf, d_study_grid = d_study_grid)
     p <- graphics::plot(wf, type = "dstudy_frontier", palette = palette, base_size = base_size, ...)
-    if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
-    return(p)
+  } else {
+    p <- graphics::plot(fit, type = type, palette = palette, base_size = base_size,
+                        interactive = FALSE, ...)
   }
-
-  # Delegate to mfrmr 0.4.0's plot.mfrm_fit and convert cleanly for Shiny/Plotly
-  p <- graphics::plot(fit, type = type, palette = palette, base_size = base_size,
-                      interactive = FALSE, ...)
+  p <- p + ggplot2::theme_bw(base_size = base_size)
   if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
   p
 }

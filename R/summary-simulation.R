@@ -1,13 +1,16 @@
 summary.mfrmplanr_simulation <- function(object,
-    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking"), ...) {
+    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "fair_average", "diagnostics", "bias"), ...) {
   type <- match.arg(type)
+  if (type == "bias") return(summarize_bias_screen(object, ...))
+  if (type == "diagnostics") return(summarize_simulation_diagnostics(object, ...))
   if (type == "precision") return(summary_precision(object, ...))
   if (type == "decisions") return(summarize_cut_decisions(object, ...))
   if (type == "ranking") return(rank_rating_designs(object, ...))
   if (length(list(...))) {
-    stop("Additional summary arguments require type = 'decisions', 'precision', or 'ranking'.",
+    stop("Additional summary arguments require type = 'decisions', 'precision', 'ranking', 'bias', or 'diagnostics'.",
          call. = FALSE)
   }
+  if (type == "fair_average") return(fair_average_report(object))
   if (type == "contrasts") return(summarize_rater_contrasts(object$contrast_intervals))
   if (type == "overview") return(object$summary)
   if (type == "conditions") {
@@ -236,6 +239,9 @@ rank_rating_designs <- function(object,
     )
   })
   out <- do.call(rbind, rows)
+  pop_cols <- intersect(c("PopulationMode", "TruthPopulationMean", "TruthPopulationSD",
+                          "AssumedPopulationSD"), names(s))
+  out[pop_cols] <- s[match(out$Design, s$Design), pop_cols, drop = FALSE]
   tier_rank <- match(out$Tier, c("Pass", "Borderline", "Shortfall", "Not applicable"))
   ord <- order(
     tier_rank,
@@ -313,8 +319,8 @@ simulation_specification <- function(settings, designs) {
       fair_truth = "expected_rating_under_common_reference_plan",
       reference_plan = reference,
       gate = "engine_readiness_and_full_step_support",
-      intervals = if (is.null(settings$rater_contrasts)) "not_computed" else "model_covariance_normal_wald",
-      rater_contrasts = settings$rater_contrasts,
+      intervals = if (!length(c(settings$rater_contrasts, settings$criterion_contrasts))) "not_computed" else "model_covariance_normal_wald",
+      rater_contrasts = settings$rater_contrasts, criterion_contrasts = settings$criterion_contrasts,
       interval_level = settings$interval_level,
       cut_decisions = "posthoc_requires_retained_scores"
     ),

@@ -5,7 +5,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
                                     model = c("RSM", "PCM"),
                                     method = c("MML", "JML", "CML", "JML_jeffreys"),
                                     person_score = c("auto", "EAP", "WLE"),
-                                    mml_population = c("fixed_standard_normal", "estimate", "estimate_mean"),
+                                    mml_population = c("fixed_standard_normal", "estimate", "estimate_mean", "fixed_normal", "estimate_sd"),
                                     ability_mean = 0, reference_plan = NULL,
                                     seed = NULL, replicate_ids = seq_len(nsim),
                                     rater_contrasts = NULL, interval_level = 0.95,
@@ -14,7 +14,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
                                     keep_diagnostics = FALSE,
                                     facet_effects = NULL, step_facet = NULL,
                                     bn_model = NULL, bn_risk = NULL,
-                                    rater_panel = c("fixed", "random")) {
+                                    rater_panel = c("fixed", "random"), criterion_contrasts = NULL,
+                                    mml_fixed_sd = NULL, progress = NULL, bias_target = NULL) {
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
@@ -58,6 +59,15 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   if (!("MML" %in% methods) && population_explicit) {
     stop("`mml_population` applies only to MML calibration.", call. = FALSE)
   }
+  if (!is.null(mml_fixed_sd)) {
+    if (!("MML" %in% methods) || !mml_population %in% c("estimate_mean", "fixed_normal"))
+      stop("Supply `mml_fixed_sd` with MML and 'estimate_mean' or 'fixed_normal'.", call. = FALSE)
+    if (!is.numeric(mml_fixed_sd) || length(mml_fixed_sd) != 1L || !is.null(dim(mml_fixed_sd)) ||
+        !is.finite(mml_fixed_sd) || mml_fixed_sd <= 0)
+      stop("`mml_fixed_sd` must be a positive finite SD in logits.", call. = FALSE)
+  }
+  if (!is.null(progress) && !is.function(progress)) stop("`progress` must be a function.", call. = FALSE)
+  population <- mml_fit_population(mml_population, mml_fixed_sd)
   if (!is.numeric(ability_mean) || length(ability_mean) != 1L || !is.finite(ability_mean)) {
     stop("`ability_mean` must be a finite number.", call. = FALSE)
   }
@@ -114,6 +124,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   context_facets <- setdiff(names(designs[[1L]]), c("Person", "Rater"))
   all_nonperson_facets <- c("Rater", context_facets)
   combined <- do.call(rbind, unname(designs))
+  if (!is.null(bias_target)) validate_bias_target(bias_target, combined)
   people <- sort(unique(combined$Person), method = "radix")
   all_raters <- sort(unique(combined$Rater), method = "radix")
 
@@ -202,6 +213,18 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     reference_plan <- validate_reference_plan(reference_plan, designs, facets = all_nonperson_facets)
   }
   rater_contrasts <- validate_rater_contrasts(rater_contrasts, designs)
+  criterion_contrasts <- validate_rater_contrasts(criterion_contrasts, designs, "Criterion")
+  contrasts <- c(rater_contrasts, criterion_contrasts)
+  if (anyDuplicated(names(contrasts))) stop("Give every contrast a distinct name across facets.", call. = FALSE)
+  contrast_facets <- stats::setNames(c(rep("Rater", length(rater_contrasts)),
+                                      rep("Criterion", length(criterion_contrasts))), names(contrasts))
+  contrast_truth <- function(label, severities) {
+    f <- contrast_facets[[label]]
+    w <- contrasts[[label]]
+    effect <- if (f == "Rater") severities else all_facet_effects[[f]]
+    if (identical(f, resolved_step_facet)) effect <- effect + vapply(steps[names(effect)], mean, numeric(1))
+    sum(w * effect[names(w)])
+  }
   if (!is.null(rater_anchors)) {
     if (!is.numeric(rater_anchors) || !is.null(dim(rater_anchors)) || !length(rater_anchors) ||
         any(!is.finite(rater_anchors)) || is.null(names(rater_anchors)) ||
@@ -244,7 +267,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     stop("Simulation requires 'mfrmr' version 0.4.0 or later.", call. = FALSE)
   }
 
-  candidate_observed <- candidate_scores <- dropped <- NULL
+  bias_null <- candidate_observed <- candidate_scores <- dropped <- NULL
   randomization <- NULL
   rng_initial <- NULL
   rater_matrix <- NULL
@@ -256,6 +279,10 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     unique_cells <- unique(combined)
     unique_cells <- unique_cells[do.call(order, c(unique_cells, list(method = "radix"))), , drop = FALSE]
     rownames(unique_cells) <- NULL
+    if (!is.null(bias_target)) {
+      target <- unique_cells$Rater == bias_target$rater & unique_cells$Criterion == bias_target$criterion
+      target_rows <- which(target)
+    }
     levels_map <- lapply(unique_cells, unique)
     key <- function(d) do.call(paste, Map(match, d, levels_map))
     cell_index <- lapply(designs, function(d) match(key(d), key(unique_cells)))
@@ -297,10 +324,12 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         step_owner_keys = step_owner_keys,
         bn_model = bn_model, bn_risk = bn_risk,
         rater_panel = rater_panel, rater_mean = rater_mean_gen,
-        rater_sd = rater_sd_gen, context_severity = ctx_only_severity, candidate_rows = cell_index
+        rater_sd = rater_sd_gen, context_severity = ctx_only_severity, candidate_rows = cell_index, bias_target = bias_target
       )
       ability <- generated$ability
       rater_matrix <- generated$rater_matrix
+      bias_null <- generated$bias_null
+      shifted <- generated$shifted
       scores <- generated$scores
       observed <- generated$observed
       candidate_observed <- generated$candidate_observed
@@ -314,12 +343,16 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       person_index <- match(unique_cells$Person, people)
       scores <- matrix(0L, nrow(unique_cells), nsim)
       observed <- matrix(TRUE, nrow(unique_cells), nsim)
+      if (!is.null(bias_target)) shifted <- matrix(0L, length(target_rows), nsim)
       for (i in seq_len(nsim)) {
         eta <- ability[person_index, i] - cell_severity
-        scores[, i] <- draw_rating_scale(
-          eta,
-          if (model == "RSM") thresholds else steps_mat[step_owner_keys, , drop = FALSE]
-        ) + rating_min
+        u <- stats::runif(length(eta))
+        scores[, i] <- draw_rating_scale(eta,
+          if (shared_steps) thresholds else steps_mat[step_owner_keys, , drop = FALSE], u) + rating_min
+        if (!is.null(bias_target)) {
+          shifted[, i] <- draw_rating_scale(eta[target] - bias_target$shift,
+            if (shared_steps) thresholds else steps_mat[step_owner_keys[target], , drop = FALSE], u[target]) + rating_min
+        }
       }
     }
   }
@@ -397,6 +430,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   conditions$Method <- vapply(tasks, `[[`, character(1), "method")
   conditions$ScoreMethod <- vapply(conditions$Method, resolve_score_method, character(1))
   conditions$PopulationMode <- ifelse(conditions$Method == "MML", mml_population, "not_applicable")
+  conditions$AssumedPopulationSD <- ifelse(conditions$Method == "MML",
+                                            if (is.null(population$sd)) NA_real_ else population$sd, NA_real_)
   conditions$Panel <- if (rater_panel == "random") "random" else if (is.null(rater_anchors)) "fixed" else if (length(rater_anchors) == length(all_raters)) "anchored_all" else "anchored_partial"
   conditions$Missingness <- if (!is.null(bn_risk)) {
     "bn_operational_cascade"
@@ -438,7 +473,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       InferenceReady = NA, MissingCategories = NA_integer_,
       MissingStepCategories = NA_integer_, ScoreMethod = score_method_i,
       TruthLocationShift = NA_real_,
-      PopulationMode = pop_mode_i,
+      PopulationMode = pop_mode_i, AssumedPopulationSD = conditions$AssumedPopulationSD[t_idx],
       TruthPopulationMean = NA_real_, TruthPopulationSD = ability_sd,
       FixedPopulationMatchesTruth = NA,
       PopulationMean = NA_real_, PopulationSD = NA_real_,
@@ -460,7 +495,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     if (!is.null(reference_plan)) {
       results$FairEvaluated <- 0L
       results$FairRMSE <- results$FairBias <- results$PartialFairRMSE <- NA_real_
-      results$FairIntervalsEvaluated <- 0L
+      results$FairIntervalsEvaluated <- results$FairIntervalsCovered <- 0L
       results$FairCoverage <- results$FairMeanWidth <- NA_real_
       results$FairStatus <- "not_attempted"
       results$FairReason <- ""
@@ -484,17 +519,18 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     truth_shift <- if (rater_panel == "random") NA_real_ else compute_location_shift(design, planned_active_anchors)
     results$TruthLocationShift <- truth_shift
     results$TruthPopulationMean <- if (rater_panel == "random") NA_real_ else ability_mean - truth_shift
-    if (pop_mode_i == "fixed_standard_normal" && rater_panel != "random") {
+    if (pop_mode_i %in% c("fixed_standard_normal", "fixed_normal") && rater_panel != "random") {
       results$FixedPopulationMatchesTruth <- abs(ability_mean - truth_shift) < 1e-10 &&
-        abs(ability_sd - 1) < 1e-10
+        abs(ability_sd - population$sd) < 1e-10
     }
 
-    intervals <- if (!is.null(rater_contrasts)) {
-      tb <- expand.grid(Contrast = names(rater_contrasts), Replicate = replicate_ids,
+    intervals <- if (length(contrasts)) {
+      tb <- expand.grid(Contrast = names(contrasts), Replicate = replicate_ids,
                         stringsAsFactors = FALSE)
       tb$Design <- name
-      tb$Truth <- vapply(rater_contrasts, function(w) sum(w * rater_severity[names(w)]),
-                         numeric(1))[tb$Contrast]
+      tb$Facet <- unname(contrast_facets[tb$Contrast])
+      tb$Truth <- vapply(tb$Contrast, contrast_truth, numeric(1), severities = rater_severity)
+      tb$Converged <- FALSE
       tb$Level <- interval_level
       tb$Attempted <- elig_j
       tb$Estimate <- tb$SE <- tb$Lower <- tb$Upper <- NA_real_
@@ -521,17 +557,34 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     diagnostics <- if (keep_diagnostics) lapply(replicate_ids, function(id)
       simulation_diagnostics(NULL, design, name, id, if (elig_j) "fit_error" else excl_j)) else NULL
 
+    bias_runs <- NULL
+    if (!is.null(bias_target)) {
+      family <- unique(design[c("Rater", "Criterion")])
+      target_design <- design$Rater == bias_target$rater & design$Criterion == bias_target$criterion
+      bias_runs <- data.frame(Design = name, Replicate = replicate_ids,
+        FamilyCells = nrow(family), TargetRatings = sum(target_design),
+        TargetPersons = length(unique(design$Person[target_design])),
+        ObservedTargetRatings = NA_integer_, NullStatus = excl_j, ShiftedStatus = excl_j,
+        NullMinP = NA_real_, NullMinHolm = NA_real_, TargetP = NA_real_, TargetHolm = NA_real_)
+    }
+    report <- function(n, stage) {
+      if (!is.null(progress)) progress((t_idx - 1) * nsim + n, length(tasks) * as.double(nsim),
+                                       paste(tk$base_name, method_i, stage, sep = " / "))
+    }
     if (!elig_j) {
+      report(nsim, "excluded")
       return(list(metrics = results, intervals = intervals,
-                  scores = saved_scores, diagnostics = diagnostics))
+                  scores = saved_scores, diagnostics = diagnostics, bias = bias_runs))
     }
 
     design_scores <- if (is.null(candidate_scores)) scores[cell_index[[j]], , drop = FALSE] else candidate_scores[[j]]
     design_observed <- if (is.null(candidate_observed)) observed[cell_index[[j]], , drop = FALSE] else candidate_observed[[j]]
+    if (!is.null(bias_target)) {
+      null_design <- if (is.null(bias_null)) design_scores else bias_null[cell_index[[j]], , drop = FALSE]
+      shifted_design <- null_design
+      shifted_design[target_design, ] <- shifted[match(cell_index[[j]][target_design], target_rows), , drop = FALSE]
+    }
     results$DroppedRaters <- if (is.null(dropped)) 0L else dropped[j, ]
-
-    pop_formula_arg <- if (method_i == "MML" && pop_mode_i %in% c("estimate", "estimate_mean")) ~ 1 else NULL
-    pop_sd_arg <- if (method_i == "MML" && pop_mode_i %in% c("fixed_standard_normal", "estimate_mean")) 1 else NULL
 
     make_anchor_df <- function(obs_raters) {
       if (is.null(rater_anchors)) return(NULL)
@@ -548,22 +601,23 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         model = model, method = method_i, person_score = person_score,
         step_facet = resolved_step_facet,
         anchors = anchors_arg,
-        population_formula = pop_formula_arg,
-        population_sd = pop_sd_arg,
+        bias_facets = if (!is.null(bias_target)) c("Rater", "Criterion"),
+        population_formula = if (method_i == "MML") population$formula,
+        population_sd = if (method_i == "MML") population$sd,
         rating_min = rating_min, rating_max = rating_max,
         threads = threads, return_fits = TRUE
       )
     }
 
     components <- rep(overview$Components[j], nsim)
-    refit <- function(columns) {
+    refit <- function(columns, score_data) {
       complete <- colSums(design_observed[, columns, drop = FALSE]) == nrow(design)
       if (all(complete)) {
-        return(engine(design, design_scores[, columns, drop = FALSE], make_anchor_df(design_raters)))
+        return(engine(design, score_data[, columns, drop = FALSE], make_anchor_df(design_raters)))
       }
       realized <- lapply(columns, function(i) {
         d <- design[design_observed[, i], , drop = FALSE]
-        d$Score <- design_scores[design_observed[, i], i]
+        d$Score <- score_data[design_observed[, i], i]
         d
       })
       valid <- rep(TRUE, length(columns))
@@ -583,7 +637,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         call = NULL), class = c("mfrmplanr_design_error", "error", "condition")))
       if (any(valid)) {
         if (all(complete[valid])) {
-          out[valid] <- engine(design, design_scores[, columns[valid], drop = FALSE],
+          out[valid] <- engine(design, score_data[, columns[valid], drop = FALSE],
                                make_anchor_df(design_raters))
         } else if (is.null(rater_anchors)) {
           out[valid] <- engine(realized[valid], NULL, NULL)
@@ -598,12 +652,29 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       out
     }
 
+    fit_batch <- function(columns, score_data) {
+      fits <- tryCatch(suppressWarnings(refit(columns, score_data)), error = identity)
+      if (inherits(fits, "error")) {
+        fits <- lapply(columns, function(i) tryCatch(suppressWarnings(refit(i, score_data))[[1L]], error = identity))
+      }
+      fits
+    }
+    step_groups <- if (!shared_steps) split(seq_len(nrow(design)), design[[resolved_step_facet]])
+    missing_steps <- function(values, obs) {
+      if (shared_steps) return(n_steps + 1L - length(unique(values[obs])))
+      sum(vapply(step_groups, function(rows) {
+        n_steps + 1L - length(unique(values[rows[obs[rows]]]))
+      }, integer(1)))
+    }
+    report(0L, "fitting")
     n_dp <- length(design_people)
     for (start in seq.int(1L, nsim, by = batch_size)) {
       indices <- seq.int(start, min(nsim, start + as.double(batch_size) - 1))
-      fits <- tryCatch(suppressWarnings(refit(indices)), error = identity)
-      if (inherits(fits, "error")) {
-        fits <- lapply(indices, function(i) tryCatch(suppressWarnings(refit(i))[[1L]], error = identity))
+      fits <- fit_batch(indices, design_scores)
+      if (!is.null(bias_target)) {
+        report(start - 1L, "screening the null and shifted cell")
+        null_fits <- if (is.null(bias_null)) fits else fit_batch(indices, null_design)
+        shifted_fits <- fit_batch(indices, shifted_design)
       }
       for (b in seq_along(indices)) {
         i <- indices[b]
@@ -611,12 +682,10 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         true_raters <- r_sev_i[design_raters]
         fit <- fits[[b]]
         ix <- (as.double(i) - 1) * n_dp + seq_len(n_dp)
-        indices_ci <- (as.double(i) - 1) * length(rater_contrasts) + seq_along(rater_contrasts)
+        indices_ci <- (as.double(i) - 1) * length(contrasts) + seq_along(contrasts)
         if (!is.null(intervals) && rater_panel == "random") {
-          for (row in indices_ci) {
-            w <- rater_contrasts[[intervals$Contrast[row]]]
-            intervals$Truth[row] <- sum(w * r_sev_i[names(w)])
-          }
+          for (row in indices_ci[intervals$Facet[indices_ci] == "Rater"])
+            intervals$Truth[row] <- contrast_truth(intervals$Contrast[row], r_sev_i)
         }
         if (keep_diagnostics && inherits(fit, "error")) {
           diagnostics[[i]] <- simulation_diagnostics(
@@ -641,18 +710,24 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         shift_i <- if (any(obs)) compute_location_shift(obs_df, obs_active_anchors, r_sev_i) else NA_real_
         results$TruthLocationShift[i] <- shift_i
         results$TruthPopulationMean[i] <- ability_mean - shift_i
-        if (pop_mode_i == "fixed_standard_normal") {
+        if (pop_mode_i %in% c("fixed_standard_normal", "fixed_normal")) {
           results$FixedPopulationMatchesTruth[i] <- is.finite(shift_i) &&
-            abs(ability_mean - shift_i) < 1e-10 && abs(ability_sd - 1) < 1e-10
+            abs(ability_mean - shift_i) < 1e-10 && abs(ability_sd - population$sd) < 1e-10
         }
         results$MissingCategories[i] <- n_steps + 1L - length(unique(design_scores[obs, i]))
-        results$MissingStepCategories[i] <- if (shared_steps) {
-          results$MissingCategories[i]
-        } else {
-          step_lvls <- sort(unique(design[[resolved_step_facet]]), method = "radix")
-          sum(vapply(step_lvls, function(id) {
-            n_steps + 1L - length(unique(design_scores[obs & design[[resolved_step_facet]] == id, i]))
-          }, integer(1)))
+        results$MissingStepCategories[i] <- if (shared_steps) results$MissingCategories[i] else
+          missing_steps(design_scores[, i], obs)
+        if (!is.null(bias_target)) {
+          null_missing <- if (is.null(bias_null)) results$MissingStepCategories[i] else missing_steps(null_design[, i], obs)
+          null <- screen_bias_cells(null_fits[[b]], null_missing, family, bias_target)
+          alt <- screen_bias_cells(shifted_fits[[b]], missing_steps(shifted_design[, i], obs), family, bias_target)
+          bias_runs$ObservedTargetRatings[i] <- sum(target_design & obs)
+          bias_runs$NullStatus[i] <- null$status
+          bias_runs$ShiftedStatus[i] <- alt$status
+          bias_runs$NullMinP[i] <- null$min_p
+          bias_runs$NullMinHolm[i] <- null$min_holm
+          bias_runs$TargetP[i] <- alt$target_p
+          bias_runs$TargetHolm[i] <- alt$target_holm
         }
         if (inherits(fit, "mfrmplanr_design_error")) {
           results$Attempted[i] <- FALSE
@@ -683,7 +758,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
           next
         }
         if (method_i == "MML") {
-          results$PopulationMean[i] <- if (pop_mode_i == "fixed_standard_normal") {
+          results$PopulationMean[i] <- if (pop_mode_i %in% c("fixed_standard_normal", "fixed_normal", "estimate_sd")) {
             0
           } else {
             unname(fit$population$coefficients["(Intercept)"])
@@ -710,20 +785,27 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
           if (results$MissingStepCategories[i] > 0L) "missing_step_categories" else "ready"
 
         if (!is.null(intervals)) {
+          intervals$Converged[indices_ci] <- results$Converged[i]
           intervals$Status[indices_ci] <- gate
           intervals$Reason[indices_ci] <- results$Reason[i]
           if (gate == "ready") {
-            covariance <- tryCatch(stats::vcov(fit, facet = "Rater", se_type = "model"), error = identity)
+            covariances <- lapply(unique(contrast_facets), function(f)
+              tryCatch(stats::vcov(fit, facet = f, se_type = "model"), error = identity))
+            names(covariances) <- unique(contrast_facets)
             for (row in indices_ci) {
-              w <- rater_contrasts[[intervals$Contrast[row]]]
+              f <- intervals$Facet[row]
+              w <- contrasts[[intervals$Contrast[row]]]
+              covariance <- covariances[[f]]
+              ids <- names(w)
+              coefs <- stats::setNames(facet_coefs[paste0(f, ":", ids)], ids)
               if (inherits(covariance, "error")) {
                 intervals$Status[row] <- "covariance_error"
                 intervals$Reason[row] <- conditionMessage(covariance)
               } else {
                 ci <- rater_contrast_interval(
-                  stats::setNames(locations, design_raters), covariance,
+                  coefs, covariance,
                   w, intervals$Truth[row], interval_level,
-                  anchored_ids = obs_active_anchors
+                  anchored_ids = if (f == "Rater") obs_active_anchors else character()
                 )
                 for (column in names(ci)) intervals[row, column] <- ci[[column]]
               }
@@ -801,8 +883,9 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         }
       }
       rm(fits, fit)
+      report(max(indices), "processed")
     }
-    list(metrics = results, intervals = intervals, scores = saved_scores, diagnostics = diagnostics)
+    list(metrics = results, intervals = intervals, scores = saved_scores, diagnostics = diagnostics, bias = bias_runs)
   })
 
   diagnostic_results <- if (keep_diagnostics) {
@@ -812,6 +895,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   } else NULL
   score_results <- do.call(rbind, lapply(runs, `[[`, "scores"))
   contrast_intervals <- do.call(rbind, lapply(runs, `[[`, "intervals"))
+  bias_results <- do.call(rbind, lapply(runs, `[[`, "bias"))
   runs <- lapply(runs, `[[`, "metrics")
   summaries <- do.call(rbind, lapply(runs, summarize_rating_simulation))
   if (multi_method) {
@@ -846,10 +930,11 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     step_facet = resolved_step_facet,
     ability_sd = ability_sd, ability_mean = ability_mean,
     mml_population = if ("MML" %in% methods) mml_population else "not_applicable",
+    mml_fixed_sd = if ("MML" %in% methods) population$sd,
     rating_min = rating_min, nsim = nsim,
     batch_size = batch_size, threads = threads, reference_plan = reference_plan,
     seed = seed, replicate_ids = replicate_ids,
-    rater_contrasts = rater_contrasts, interval_level = interval_level,
+    rater_contrasts = rater_contrasts, criterion_contrasts = criterion_contrasts, interval_level = interval_level,
     keep_diagnostics = keep_diagnostics, keep_scores = keep_scores,
     cell_missing = cell_missing, rater_dropout = rater_dropout,
     allow_partial = allow_partial, rater_anchors = rater_anchors,
@@ -881,7 +966,12 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     settings = settings_out,
     comparison = comparison_out
   ), class = "mfrmplanr_simulation")
+  if (!is.null(bias_target)) {
+    output$settings$bias_target <- bias_target
+    output$bias_screen <- bias_results
+  }
   output$specification <- simulation_specification(output$settings, comparison_out$designs)
+  if (!is.null(bias_target)) output$specification$evaluation$bias_target <- bias_target
   output
 }
 
@@ -1041,23 +1131,25 @@ check_effects <- function(effects, ids, name) {
 }
 
 draw_rating_scale <- function(eta, thresholds, uniforms = stats::runif(length(eta))) {
-  if (is.matrix(thresholds)) {
-    n_steps <- ncol(thresholds)
-    cumulative_steps <- thresholds
-    if (n_steps > 1L) for (k in 2:n_steps) {
-      cumulative_steps[, k] <- cumulative_steps[, k - 1L] + thresholds[, k]
+  per_row <- is.matrix(thresholds)
+  if (per_row && nrow(thresholds) != length(eta))
+    stop("Supply one threshold row per rating predictor.", call. = FALSE)
+  n_steps <- if (per_row) ncol(thresholds) else length(thresholds)
+  if (!per_row) steps <- cumsum(thresholds)
+  # Each column is first a log weight, then a scaled weight in the same buffer.
+  weights <- matrix(0, length(eta), n_steps + 1L)
+  maximum <- numeric(length(eta))
+  step_sum <- 0
+  for (k in seq_len(n_steps)) {
+    step_sum <- if (per_row) step_sum + thresholds[, k] else steps[k]
+    value <- eta * k - step_sum
+    if (any(!is.finite(value))) {
+      stop("The generating parameters are too large for finite category logits.", call. = FALSE)
     }
-    log_weight <- outer(eta, 0:n_steps) - cbind(0, cumulative_steps)
-  } else {
-    n_steps <- length(thresholds)
-    log_weight <- sweep(outer(eta, 0:n_steps), 2L,
-                        c(0, cumsum(thresholds)), "-")
+    weights[, k + 1L] <- value
+    maximum <- pmax.int(maximum, value)
   }
-  if (any(!is.finite(log_weight))) {
-    stop("The generating parameters are too large for finite category logits.",
-         call. = FALSE)
-  }
-  weights <- exp(log_weight - apply(log_weight, 1L, max))
+  for (k in seq_len(n_steps + 1L)) weights[, k] <- exp(weights[, k] - maximum)
   target <- uniforms * rowSums(weights)
   cumulative <- numeric(length(eta))
   score <- integer(length(eta))
@@ -1083,6 +1175,7 @@ summarize_rating_simulation <- function(run) {
   interval <- if (attempted) stats::binom.test(usable, attempted)$conf.int else c(NA, NA)
   data.frame(
     Design = run$Design[1L], PopulationMode = run$PopulationMode[1L],
+    AssumedPopulationSD = if (is.null(run$AssumedPopulationSD)) NA_real_ else run$AssumedPopulationSD[1L],
     TruthPopulationMean = if (length(unique(run$TruthPopulationMean)) == 1L) run$TruthPopulationMean[1L] else NA_real_,
     TruthPopulationSD = run$TruthPopulationSD[1L],
     FixedPopulationMatchesTruth = if (length(unique(run$FixedPopulationMatchesTruth)) == 1L) run$FixedPopulationMatchesTruth[1L] else NA,
@@ -1112,4 +1205,15 @@ summarize_rating_simulation <- function(run) {
     MeanScaleRatio = finite_mean(run$ScaleRatio), ScaleRatioMCSE = mcse(run$ScaleRatio),
     stringsAsFactors = FALSE
   )
+}
+
+
+# Shared by calibration and deterministic replay, including older saved runs.
+mml_fit_population <- function(mode, fixed_sd = NULL) {
+  if (is.null(mode)) mode <- "fixed_standard_normal"
+  formula <- switch(mode, estimate = ~ 1, estimate_mean = ~ 1, estimate_sd = ~ 0, NULL)
+  sd <- if (mode %in% c("fixed_standard_normal", "fixed_normal", "estimate_mean")) {
+    if (is.null(fixed_sd)) 1 else fixed_sd
+  }
+  list(formula = formula, sd = sd)
 }

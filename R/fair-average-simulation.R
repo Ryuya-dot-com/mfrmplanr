@@ -2,6 +2,13 @@ validate_reference_plan <- function(plan, designs, facets = NULL) {
   if (is.null(facets)) {
     facets <- setdiff(names(designs[[1L]]), "Person")
   }
+  if (identical(plan, "equal_common")) {
+    cells <- lapply(designs, function(d) unique(d[facets]))
+    plan <- Reduce(function(a, b) merge(a, b, by = facets, sort = FALSE), cells)
+    if (!nrow(plan)) stop("No common reference cells. Supply an explicit reference_plan.", call. = FALSE)
+    plan <- plan[do.call(order, c(lapply(plan, as.character), list(method = "radix"))), , drop = FALSE]
+    rownames(plan) <- NULL
+  }
   if (!is.data.frame(plan) || !nrow(plan) || anyDuplicated(names(plan)) ||
       !setequal(setdiff(names(plan), "Weight"), facets))
     stop("`reference_plan` needs ", paste(facets, collapse = ", "),
@@ -79,7 +86,8 @@ fair_recovery <- function(estimate, truth, lower = NULL, upper = NULL) {
   if (!is.null(lower) && !is.null(upper)) {
     ci_ok <- ok & is.finite(lower) & is.finite(upper) & (upper >= lower)
     out$FairIntervalsEvaluated <- sum(ci_ok)
-    out$FairCoverage <- if (any(ci_ok)) mean(lower[ci_ok] <= truth[ci_ok] & truth[ci_ok] <= upper[ci_ok]) else NA_real_
+    out$FairIntervalsCovered <- sum(lower[ci_ok] <= truth[ci_ok] & truth[ci_ok] <= upper[ci_ok])
+    out$FairCoverage <- if (any(ci_ok)) out$FairIntervalsCovered / out$FairIntervalsEvaluated else NA_real_
     out$FairMeanWidth <- if (any(ci_ok)) mean(upper[ci_ok] - lower[ci_ok]) else NA_real_
   }
   out
@@ -103,4 +111,43 @@ summarize_fair_simulation <- function(run) {
     out$MeanFairWidth <- finite_mean(run$FairMeanWidth)
   }
   out
+}
+
+fair_average_report <- function(object) {
+  s <- object$summary
+  if (is.null(object$settings$reference_plan) || !"MeanFairRMSE" %in% names(s))
+    stop("Supply reference_plan when simulating to evaluate Fair Average.", call. = FALSE)
+  r <- object$replicates
+  do.call(rbind, lapply(seq_len(nrow(s)), function(i) {
+    rows <- r[r$Design == s$Design[i], , drop = FALSE]
+    planned <- sum(as.double(rows$PersonsPlanned))
+    provided <- covered <- width <- interval_reps <- NA_real_
+    availability <- coverage <- overall <- c(NA_real_, NA_real_)
+    if (all(c("FairIntervalsEvaluated", "FairCoverage") %in% names(rows))) {
+      provided <- sum(as.double(rows$FairIntervalsEvaluated))
+      interval_reps <- sum(rows$FairIntervalsEvaluated > 0L)
+      finite_width <- rows$FairIntervalsEvaluated > 0 & is.finite(rows$FairMeanWidth)
+      if (any(finite_width)) width <- stats::weighted.mean(rows$FairMeanWidth[finite_width],
+                                                           rows$FairIntervalsEvaluated[finite_width])
+      counts <- rows$FairIntervalsCovered
+      if (is.null(counts)) counts <- ifelse(rows$FairIntervalsEvaluated == 0, 0,
+                                            round(rows$FairIntervalsEvaluated * rows$FairCoverage))
+      covered <- sum(as.double(counts))
+      availability <- replication_ratio(rows$FairIntervalsEvaluated, rows$PersonsPlanned)
+      coverage <- replication_ratio(counts, rows$FairIntervalsEvaluated)
+      overall <- replication_ratio(counts, rows$PersonsPlanned)
+    }
+    data.frame(Design = s$Design[i], ReferenceCells = nrow(object$settings$reference_plan),
+      PlannedReplicates = nrow(rows), AttemptedReplicates = sum(rows$Attempted %in% TRUE),
+      ConvergedReplicates = sum(rows$Converged %in% TRUE), CompleteReplicates = s$FairReplicates[i],
+      IntervalReplicates = interval_reps,
+      PlannedScores = planned, AvailableScores = s$FairEvaluatedScores[i],
+      MeanRMSE = s$MeanFairRMSE[i], RMSE_MCSE = s$FairMCSE[i], MeanBias = s$MeanFairBias[i],
+      IntervalLevel = if (is.null(object$settings$interval_level)) NA_real_ else object$settings$interval_level,
+      IntervalsProvided = provided,
+      IntervalsCovered = covered, MeanIntervalWidth = width,
+      IntervalAvailability = availability[1L], AvailabilityMCSE = availability[2L],
+      ConditionalCoverage = coverage[1L], CoverageMCSE = coverage[2L],
+      ProvidedAndCoveredRate = overall[1L], ProvidedAndCoveredMCSE = overall[2L])
+  }))
 }

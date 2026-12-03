@@ -22,6 +22,30 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
  a$cell_missing<-1;z<-do.call(simulate_rating_designs,a)
  stopifnot(all(z$diagnostics$measures$Status=='no_observed_ratings'),
    all(is.na(z$diagnostics$measures$Infit)),nrow(z$diagnostics$measures)==70)
+ zero <- summary(z,type="diagnostics")
+ stopifnot(all(zero$EvaluatedValues == 0), all(is.na(zero$Mean)), all(is.na(zero$OutsideRate)))
+ mixed <- y
+ # A missing value, an ineligible replication, and an old object without posterior fit.
+ g <- mixed$diagnostics$measures
+ ix <- which(g$Facet == "Rater" & g$Replicate == 1)
+ g$Infit[ix] <- c(.7, 1.31, NA)
+ g$InferenceReady[g$Replicate == 2] <- FALSE
+ g$PostInfit <- NULL
+ mixed$diagnostics$measures <- g
+ tab <- subset(summary(mixed,type="diagnostics"),Facet=="Rater" & Metric=="Infit")
+ stopifnot(tab$PlannedValues==6, tab$EvaluatedValues==2, tab$EvaluatedReplicates==1,
+           tab$Below==0,tab$Above==1,tab$OutsideRate==.5,is.na(tab$MCSE))
+ old <- subset(summary(mixed,type="diagnostics",fit_basis="posterior"),Metric=="PostInfit")
+ stopifnot(all(old$EvaluatedValues==0),all(is.na(old$Mean)))
+ # Custom design and facet labels can contain identical punctuation.
+ dotted <- y
+ for (part in names(dotted$diagnostics)) {
+   original <- subset(y$diagnostics[[part]], Facet == "Rater")
+   dotted$diagnostics[[part]] <- rbind(transform(original, Design = "a.b", Facet = "c"),
+                                       transform(original, Design = "a", Facet = "b.c"))
+ }
+ by_design <- subset(summary(dotted, type="diagnostics"), Metric=="Infit")
+ stopifnot(nrow(by_design)==2, all(by_design$PlannedValues==6))
  # Extraction preserves missing planned levels.
  f<-mfrmr::fit_mfrm(transform(mfrmr::load_mfrmr_data('example_core')),person='Person',facets=c('Rater','Criterion'),score='Score')
  actual<-mfrmr::diagnose_mfrm(f)
@@ -31,6 +55,14 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
  stopifnot(z$measures$Status[z$measures$Level=='unobserved_person']=='level_unavailable')
  for(facet in c('Person','Rater','Criterion')) {
    m<-z$measures[z$measures$Facet==facet,];ref<-actual$measures[actual$measures$Facet==facet,]
-   stopifnot(isTRUE(all.equal(m$Outfit[match(ref$Level,m$Level)],ref$Outfit)))
+   j <- match(ref$Level,m$Level)
+   for (measure in c("Infit", "Outfit", "PostInfit", "PostOutfit")) {
+     expected <- ref[[paste0(measure, "MnSq")]]
+     if (is.null(expected)) expected <- ref[[measure]]
+     stopifnot(isTRUE(all.equal(m[[measure]][j], expected)))
+   }
+   direct <- mfrmr::fair_average_table(f)$raw_by_facet[[facet]]
+   k <- match(direct$Level, m$Level)
+   stopifnot(isTRUE(all.equal(m$FairM[k], direct$FairM)), isTRUE(all.equal(m$FairZ[k], direct$FairZ)))
  }
 }

@@ -91,6 +91,10 @@ stopifnot(unattempted$summary$FairCompleteRate==0,
           unattempted$summary$FairEvaluationRate==0,
           all(unattempted$replicates$FairStatus=='not_attempted'),
           is.na(unattempted$summary$MeanFairRMSE))
+unavailable <- summary(unattempted, type = "fair_average")
+stopifnot(unavailable$IntervalsProvided == 0, unavailable$AttemptedReplicates == 0,
+          unavailable$PlannedScores == 80, is.na(unavailable$ConditionalCoverage),
+          unavailable$ProvidedAndCoveredRate == 0)
 if (requireNamespace('mfrmr',quietly=TRUE) && packageVersion('mfrmr')>='0.3.2') {
  local({
   trace('fair_average_table',where=asNamespace('mfrmr'),
@@ -103,3 +107,20 @@ if (requireNamespace('mfrmr',quietly=TRUE) && packageVersion('mfrmr')>='0.3.2') 
             all(grepl('injected scoring failure',failed$replicates$FairReason)))
  })
 }
+
+# Common cells are intersected jointly across candidates and weighted once.
+design_a <- data.frame(Person = c("p1","p2","p1"), Rater = c("r1","r1","r2"), Task = c("a","a","b"))
+design_b <- transform(design_a, Task = c("a","b","a"))
+ref <- mfrmplanr:::validate_reference_plan("equal_common", list(design_a, design_b))
+stopifnot(nrow(ref)==1,ref$Rater=="r1",ref$Task=="a",ref$Weight==1)
+rep <- data.frame(Design="p", Attempted=c(TRUE,FALSE), Converged=c(TRUE,NA), PersonsPlanned=c(3L,3L), FairIntervalsEvaluated=c(2L,0L),
+  FairIntervalsCovered=c(1L,0L), FairMeanWidth=c(.3,NA), FairCoverage=c(.5,NA))
+stub <- structure(list(replicates=rep, settings=list(reference_plan=ref, interval_level=.95),
+  summary=data.frame(Design="p", FairReplicates=0L, FairEvaluatedScores=2L, MeanFairRMSE=NA_real_,
+                     FairMCSE=NA_real_, MeanFairBias=NA_real_)),class="mfrmplanr_simulation")
+x <- summary(stub,type="fair_average")
+stopifnot(x$ConditionalCoverage==.5,x$ProvidedAndCoveredRate==1/6,x$IntervalAvailability==2/6,
+          is.na(x$CoverageMCSE), x$MeanIntervalWidth == .3,
+          isTRUE(all.equal(x$ProvidedAndCoveredMCSE, 1/6)))
+stub$replicates$FairIntervalsCovered <- NULL
+stopifnot(identical(x,summary(stub,type="fair_average")))

@@ -77,4 +77,38 @@ if(requireNamespace('mfrmr',quietly=TRUE) && packageVersion('mfrmr') >= '0.3.2')
   }
   a$mml_population <- 'fixed_standard_normal'
   stopifnot(all(!run(a)$replicates$FixedPopulationMatchesTruth))
+  # Compare all new restrictions on the same independently generated score matrix.
+  for (mode in c("fixed_normal", "estimate_mean", "estimate_sd")) {
+    spec <- a
+    spec$mml_population <- mode
+    fixed_sd <- if (mode != "estimate_sd") 0.7
+    spec$mml_fixed_sd <- fixed_sd
+    x <- run(spec)
+    formula <- switch(mode, estimate_mean = ~1, estimate_sd = ~0, NULL)
+    direct <- mfrmr::mfrm_batch_fit(d, "Person", c("Rater","Criterion"), "Score",
+      score_matrix = scores, model = "RSM", method = "MML", population_formula = formula,
+      population_sd = fixed_sd, rating_min = 0, rating_max = 3)
+    for (i in seq_along(direct)) {
+      pop <- direct[[i]]$population
+      mu <- if (mode == "estimate_mean") unname(pop$coefficients["(Intercept)"]) else 0
+      stopifnot(isTRUE(all.equal(x$replicates$PopulationMean[i], mu)),
+                isTRUE(all.equal(x$replicates$PopulationSD[i], pop$sigma)))
+    }
+    if (!is.null(fixed_sd)) stopifnot(all(x$replicates$PopulationSD == fixed_sd))
+  }
+  a$seed <- 281L
+  a$mml_population <- "fixed_normal"
+  a$mml_fixed_sd <- .7
+  x <- run(a)
+  stopifnot(all(x$replicates$PopulationMean == 0), !any(x$replicates$FixedPopulationMatchesTruth),
+            fit_design_replicate(x, replicate = 1L)$population$sigma == .7)
+  for (bad in list(0, Inf, NA_real_, -1, c(1, 2))) {
+    a$mml_fixed_sd <- bad
+    stopifnot(inherits(try(run(a), silent = TRUE), "try-error"))
+  }
+  a$mml_fixed_sd <- .7
+  for (mode in c("estimate", "estimate_sd", "fixed_standard_normal")) {
+    a$mml_population <- mode
+    stopifnot(inherits(try(run(a), silent = TRUE), "try-error"))
+  }
 }

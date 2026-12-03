@@ -12,6 +12,7 @@ async function main() {
     await page.goto(process.argv[2]);
     const app = page.frameLocator("iframe").first();
     await app.locator("#preDesignPlotly .main-svg").first().waitFor();
+    await app.locator("#report_criterion").check();
     await app.locator("#run_btn").click();
     const rows = app.locator("#summaryKable tbody tr");
     await rows.first().waitFor();
@@ -31,6 +32,8 @@ async function main() {
       console.log(plan, method, usable, r2, rmse);
     }
     assert.equal(expected.size, 0);
+    await app.locator("#criterionIntervals tbody tr").first().waitFor();
+    assert.match(await app.locator("#criterionIntervals").innerText(), /Cr01 minus Cr02/);
     const firstBanner = await app.locator("#decisionBanner").innerText();
     assert.match(firstBanner, /borderline/i);
     await app.locator("#target_rel").evaluate(input => {

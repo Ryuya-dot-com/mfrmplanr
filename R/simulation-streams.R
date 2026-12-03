@@ -9,7 +9,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
                                     rater_panel = c("fixed", "random"),
                                     rater_mean = 0, rater_sd = NULL,
                                     context_severity = NULL, candidate_rows = NULL,
-                                    legacy_cell_loss = FALSE) {
+                                    legacy_cell_loss = FALSE, bias_target = NULL) {
   rater_panel <- match.arg(rater_panel)
   old_kind <- RNGkind()
   # R does not serialize the cached Box-Muller normal in .Random.seed.
@@ -82,6 +82,13 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
     bn_model$spec$workload_drift <- bn_model$spec$fatigue_noise_sd <- 0
     candidate_scores <- lapply(candidate_rows, function(i) matrix(0L, length(i), length(ids)))
   }
+  bias_null <- shifted <- NULL
+  if (!is.null(bias_target)) {
+    target <- cells$Rater == bias_target$rater & cells$Criterion == bias_target$criterion
+    target_index <- cumsum(target)
+    shifted <- matrix(0L, sum(target), length(ids))
+    if (!is.null(bn_model)) bias_null <- matrix(0L, nrow(cells), length(ids))
+  }
   previous <- 1L
   for (column in order(ids)) {
     # Advance only to requested streams; skipped replications are never fitted.
@@ -130,6 +137,16 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
       assign(".Random.seed", substream, envir = .GlobalEnv)
       uniforms <- stats::runif(length(people))
       eta_rows <- ability[person_index[rows], column] - sev_col[rows]
+      # The screening experiment uses an additive null, including in BN stress scenarios.
+      if (!is.null(bias_null)) {
+        bias_null[rows, column] <- draw_rating_scale(eta_rows, steps[step_owner_keys[rows], , drop = FALSE],
+          uniforms[person_index[rows]]) + rating_min
+      }
+      if (!is.null(bias_target) && target[rows[1L]]) {
+        # Each block has a single rater and context. Reuse its uniforms.
+        shifted[target_index[rows], column] <- draw_rating_scale(eta_rows - bias_target$shift,
+          steps[step_owner_keys[rows], , drop = FALSE], uniforms[person_index[rows]]) + rating_min
+      }
       if (!is.null(bn_offset)) eta_rows <- eta_rows + bn_offset[rows]
       if (candidate_drift) {
         shared_uniforms[rows] <- uniforms[person_index[rows]]
@@ -146,8 +163,9 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
       eta <- ability[person_index, column] - sev_col + bn_offset
       for (j in seq_along(candidate_rows)) {
         i <- candidate_rows[[j]]
+        candidate_eta <- eta[i] + drift_effect[i] * loads[[j]]
         candidate_scores[[j]][, column] <- draw_rating_scale(
-          eta[i] + drift_effect[i] * loads[[j]], steps[step_owner_keys[i], , drop = FALSE],
+          candidate_eta, steps[step_owner_keys[i], , drop = FALSE],
           shared_uniforms[i]) + rating_min
       }
     }
@@ -183,7 +201,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
   if (union_mask && !is.null(bn_risk)) observed <- candidate_observed[[1L]]
   list(candidate_observed = candidate_observed, candidate_scores = candidate_scores,
        dropped = dropped, ability = ability, rater_matrix = rater_matrix,
-       scores = scores, observed = observed,
+       scores = scores, bias_null = bias_null, shifted = shifted, observed = observed,
        randomization = list(seed = seed, generator = "lecuyer_replication_substreams_v1",
          candidate_workload = !union_mask, independent_cell_loss = !legacy_cell_loss,
          rng_kind = c("L'Ecuyer-CMRG", "Inversion", "Rejection"),

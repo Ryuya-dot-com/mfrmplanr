@@ -167,12 +167,18 @@ jobs:
             -Wl,--export=dscal,--export=dcopy,--export=daxpy,--export=dswap,--export=ddot,--export=idamax \
             scripts/webr-lpsolve-blas.c -L"$webr_dir" -lRblas -o "$webr_dir/libmyBLAS.so"
 
-      - name: Run the exported planner in Chrome before publishing
+      - name: Run the exported planner in Chrome and WebKit before publishing
         run: |
           npm install --prefix "$RUNNER_TEMP/planner-test" --no-save playwright-core@1.61.1
           python -m http.server 8765 --bind 127.0.0.1 --directory _site > "$RUNNER_TEMP/planner-http.log" 2>&1 &
           trap 'kill "$!"' EXIT
-          NODE_PATH="$RUNNER_TEMP/planner-test/node_modules" node scripts/check-planner-browser.cjs http://127.0.0.1:8765/app/
+          "$RUNNER_TEMP/planner-test/node_modules/.bin/playwright-core" install --with-deps webkit
+          export NODE_PATH="$RUNNER_TEMP/planner-test/node_modules"
+          node scripts/check-planner-studio.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-csv.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-measurements.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-progress.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-browser.cjs http://127.0.0.1:8765/app/
 
       - name: Upload GitHub Pages artifact
         uses: actions/upload-pages-artifact@v3

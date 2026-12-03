@@ -6,7 +6,7 @@ time, separating conditional precision from availability across all planned scor
 \usage{
 \method{plot}{mfrmplanr_simulation}(x, y = NULL,
   type = c("precision", "availability", "overview", "error", "difference"),
-  metric = c("person", "fair", "rater", "contrast_width",
+  metric = c("person", "fair", "rater", "contrast_width", "contrast_half_width",
              "person_available", "fair_available",
              "person_r2", "scale_ratio"),
   x_axis = c("design", "rating_cells"), target = NULL, contrast = NULL,
@@ -18,13 +18,13 @@ time, separating conditional precision from availability across all planned scor
 \item{type}{Precision, availability, overview report table, Fair Average error,
 or paired Fair Average difference.}
 \item{metric}{Evaluation metric for precision/availability plots: person RMSE,
-Fair Average RMSE, rater severity RMSE, severity contrast width, available-subset
+Fair Average RMSE, rater severity RMSE, facet contrast interval width or half-width, available-subset
 person/Fair RMSE, true-score squared correlation (\code{"person_r2"}), or
 structural facet scale ratio (\code{"scale_ratio"}).}
 \item{x_axis}{Design labels or planned rating-cell counts.}
 \item{target}{Optional horizontal reference line in the plotted units.}
-\item{contrast}{Name of one stored severity contrast when
-\code{metric = "contrast_width"}.}
+\item{contrast}{Name of one stored facet contrast when
+using full or half interval width.}
 \item{palette}{Color-vision-safe palette (\code{"okabe_ito"}, \code{"viridis"},
 or \code{"monochrome"}).}
 \item{base_size}{Base font size for ggplot theme.}
@@ -34,6 +34,11 @@ or \code{"monochrome"}).}
 \value{An editable \pkg{ggplot2} object (or \pkg{plotly} widget when
 \code{interactive = TRUE}) with plotted values in \code{data} and notes in
 \code{attr(p, "mfrmplanr_notes")}.}
+\details{Figures omit titles, subtitles and captions by default. Add them to
+a static plot with \code{p + ggplot2::labs(title = "Assignment comparison")}.
+The overview notes include simulation settings and paired comparisons.
+For Fair Average error and difference plots, bars extend one Monte Carlo SE
+on either side of the estimate.}
 \seealso{\code{\link{simulate_rating_designs}}, \code{\link{plot_representative_fit}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&

@@ -1,3 +1,24 @@
+# Development version
+
+* Simulated ordinal ratings use column-wise category weights for common and
+  cell-specific steps, reducing temporary allocations during score generation.
+
+* Select one rater-by-criterion severity shift to compare target detection and
+  familywise false flags across assignments. The planner uses an English table
+  with complete-screen denominators and a CSV export.
+* Planner figures use `theme_bw()` and English labels. Titles, subtitles and
+  captions are omitted by default. Overview and network details are available
+  in `attr(p, "mfrmplanr_notes")` and the network studio offers expandable notes.
+* The planner reports common-reference Fair Average error and interval coverage, facet separation, and plug-in or MML posterior-integrated Infit/Outfit with evaluated and planned denominators.
+
+* Compare generating ability means and SDs with fitted MML normal populations using a fixed or estimated mean and SD. The planner shows elapsed time and processed calibration counts during fitting, and replication counts during meta-analysis.
+
+* The planner preserves the selected PCM step facet when unrelated settings change and requires an estimator before generating an R script.
+* Assignment CSV downloads use the design and revision selected at the click. Summary CSV, trade-off PNG and meta-analysis RDS files can be saved from the browser.
+* The web planner renders both Bayesian Network Studio views in WebKit and saves the displayed R script directly in the browser.
+* Plan criterion contrasts with signed weights, model-covariance Wald intervals, coverage, and full- or half-width targets.
+* `simulate_meta_design()` compares all-study and subset JML aggregate estimates with a paired, known-step one-stage conditional analysis of the same IPD subset.
+
 # mfrmplanr 0.2.0
 
 * Design recommendations now use exact 95% usability intervals and all-person recovery. Changing a decision target updates the saved results and plots. Exported scripts select only confirmed passing plans.

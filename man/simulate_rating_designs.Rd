@@ -12,7 +12,8 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         model = c("RSM", "PCM"),
                         method = c("MML", "JML", "CML", "JML_jeffreys"),
                         person_score = c("auto", "EAP", "WLE"),
-                        mml_population = c("fixed_standard_normal", "estimate", "estimate_mean"),
+                        mml_population = c("fixed_standard_normal", "estimate", "estimate_mean",
+                                           "fixed_normal", "estimate_sd"),
                         ability_mean = 0, reference_plan = NULL,
                         seed = NULL, replicate_ids = seq_len(nsim),
                         rater_contrasts = NULL, interval_level = 0.95,
@@ -21,9 +22,17 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         keep_diagnostics = FALSE,
                         facet_effects = NULL, step_facet = NULL,
                         bn_model = NULL, bn_risk = NULL,
-                        rater_panel = c("fixed", "random"))
+                        rater_panel = c("fixed", "random"), criterion_contrasts = NULL,
+                        mml_fixed_sd = NULL, progress = NULL, bias_target = NULL)
 }
 \arguments{
+  \item{bias_target}{Optional list with character IDs \code{rater} and \code{criterion}
+  and a nonzero signed \code{shift} in logits (positive increases severity).
+  The pair must occur in a candidate roster. Requests a matched additive null
+  and a single-cell shifted experiment. Both arms share persons, rater severities,
+  response uniforms, assignment and realized missingness. These two arms omit
+  BN subskill, halo and drift effects so the null has no planted interaction.
+  Main simulation outcomes retain the selected generating model.}
   \item{rater_panel}{Whether \code{rater_severity} defines one fixed panel across
   replications (\code{"fixed"}, default) or a population from which a fresh
   normal rater panel is drawn on every replication (\code{"random"}, requiring
@@ -58,6 +67,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   back to the generating ability origin for common-cut comparisons. Fair scores
   are retained only when a common reference plan is requested.}
 
+  \item{criterion_contrasts}{Optional named contrasts of Criterion locations. Supply signed zero-sum weights named by level, and unique contrast names across facets. PCM truth includes the mean generating step for each step owner.}
   \item{rater_contrasts}{Optional named list of named numeric weight vectors,
   for example \code{list(a_minus_b = c(a = 1, b = -1))}. Weights must sum to
   zero (relative tolerance 1e-10), not all be zero, and refer to raters in
@@ -72,15 +82,24 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   to rerun or split specified replications without fitting earlier ones.
   Stream advancement takes time proportional to the largest requested ID.}
 
-  \item{reference_plan}{Optional common data frame of unique \code{Rater} and
-  \code{Criterion} cells and positive finite \code{Weight} values (default
+  \item{reference_plan}{Optional common data frame of unique non-person facet combinations and positive finite \code{Weight} values (default
   equal weights). Every level must occur in every candidate. Weights are
-  normalized and stored in \code{settings}. Enables Fair Average recovery.}
-  \item{mml_population}{MML population model. The default retains a fixed
-  standard normal distribution on the fitted location scale. Use
-  \code{"estimate"} to estimate the population mean and SD from each replicate
-  through \code{population_formula = ~1}. Explicit use with another calibration
-  method is an error. Generating values are never supplied to the estimator.}
+  normalized and stored in \code{settings}. Alternatively use \code{"equal_common"}
+  to weight each distinct non-person combination observed in every candidate equally.
+  The intersection must contain at least one combination. Enables Fair Average recovery.}
+  \item{mml_population}{Fitted normal ability distribution for MML. The R API
+  defaults to \code{"fixed_standard_normal"} (mean 0, SD 1). With
+  \code{"estimate"}, estimate both mean and SD. With \code{"estimate_mean"},
+  estimate the mean and fix the SD. With \code{"estimate_sd"}, fix the mean
+  at zero and estimate the SD. With \code{"fixed_normal"}, fix the mean at
+  zero and the SD at the specified value. These restrictions refer to the
+  fitted scale. Explicit population settings require MML among the methods.}
+  \item{mml_fixed_sd}{Optional positive finite SD in logits for
+  \code{"estimate_mean"} or \code{"fixed_normal"}. The default in these modes
+  is 1. Independent of the generating \code{ability_sd}.}
+  \item{progress}{Optional function of \code{completed}, \code{total} and
+  \code{detail}, called at candidate/estimator and batch boundaries.
+  Counts processed planned calibrations including design exclusions.}
   \item{ability_mean}{Finite mean of the generating normal ability distribution,
   before the facet/step location adjustment. Does not set the fitted mean.}
   \item{model}{Generating and fitted model: RSM or criterion-specific PCM.}
@@ -291,9 +310,13 @@ group anchoring and estimated calibration reuse are not modeled here.
 
 GMFRM simulation is not available.
 }
-\section{Rater severity contrast intervals}{
-Optional contrasts estimate the weighted sum of severity parameters on the
-logit scale. Zero-sum weights remove the arbitrary panel location origin.
+\section{Rater and criterion contrast intervals}{
+Optional signed contrasts estimate a weighted sum of rater severity or criterion
+difficulty parameters in logits. Criterion contrasts use the Criterion covariance
+matrix. A positive A-minus-B difficulty contrast means A is harder. For
+criterion-specific PCM ladders, the centered location includes the mean
+generating step for that criterion. Under subskill or halo scenarios, comparisons
+are against the generating structural contrast. Zero-sum weights remove the arbitrary panel location origin.
 The true contrast uses generating severities; positive a-minus-b indicates
 that rater a is more severe. The model covariance comes from the public
 \code{vcov(fit, facet = "Rater", se_type = "model")} method. Variance is
@@ -349,7 +372,12 @@ on jointly complete replications, retaining the matched count and MCSE.
 These fields are provided only when a reference plan is requested (the paired
 table is \code{NULL} otherwise or with one candidate).
 
-No Fair Average interval coverage is computed. With \code{keep_scores = TRUE},
+The conditional interval maps the person interval onto the reference score scale
+with calibrated facet and step parameters held fixed. The summary of type
+\code{"fair_average"} reports interval availability, coverage among provided
+intervals, and covered intervals divided by all planned person scores.
+For BN generation the reference truth uses the baseline ability and facet
+parameters with context-specific subskill, halo and queue offsets set to zero. With \code{keep_scores = TRUE},
 cut-score performance can be evaluated afterward using \code{summary(x, type = "decisions", cuts = ...)}. The common plan
 may cover only a subset of criteria or raters; the target then refers to that
 subset. Identical IDs denote identical generating parameters across designs;
@@ -394,7 +422,7 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
 
 \section{Retained diagnostics}{
 With keep_diagnostics = TRUE, diagnostics$measures stores estimates, SEs,
-observed counts, Infit/Outfit MnSq and ZSTD for planned persons, raters and
+observed counts and averages, expected averages, Fair(M) and Fair(Z) from the fit, plug-in and available posterior-integrated Infit/Outfit MnSq and ZSTD for planned persons, raters and
 criteria. diagnostics$reliability stores model/real reliability and separation,
 real strata, calculation basis and valid-level counts. ReportedN preserves
 mfrmr's reported count; ModelValidLevels/RealValidLevels count finite estimates

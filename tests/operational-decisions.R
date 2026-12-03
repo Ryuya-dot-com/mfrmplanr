@@ -8,6 +8,14 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
     simulate_rating_designs(g, p$thresholds, p$rater_severity, p$criterion_difficulty,
       method = methods, rating_min = p$rating_min, seed = 2026L, replicate_ids = ids, nsim = length(ids), ...)
   }
+  # Only the 90-person candidate exceeds the per-rater workload limit.
+  # Adding it must leave the 30-person candidate's 240 observations available.
+  workload_risk <- bn_operational_risk(c(0, 0, 1), c(0, 0, 0), workload_limit = 20)
+  solo <- run(grid(30), 1L, bn_risk = workload_risk)$replicates
+  together <- run(grid(c(30, 90)), 1L, bn_risk = workload_risk)$replicates
+  stopifnot(solo$ObservedRatingCells == 240L,
+            together$ObservedRatingCells[together$Design == solo$Design] == 240L,
+            together$ObservedRatingCells[together$Design != solo$Design] == 0L)
   sim <- run(g, 1:20, c("MML", "JML"), bn_risk = risk)
   f <- fit_bn_from_simulation(sim, prior_strength = 5, min_person_r2 = .8, max_rater_rmse = .2)
   subset_runs <- function(ids) {

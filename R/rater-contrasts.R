@@ -1,15 +1,15 @@
-validate_rater_contrasts <- function(contrasts, designs) {
+validate_rater_contrasts <- function(contrasts, designs, facet = "Rater") {
   if (is.null(contrasts)) return(NULL)
   if (!is.list(contrasts) || !length(contrasts) || is.null(names(contrasts)) ||
       anyNA(names(contrasts)) || any(!nzchar(trimws(names(contrasts)))) || anyDuplicated(names(contrasts)))
-    stop("`rater_contrasts` must be a uniquely named nonempty list.", call. = FALSE)
+    stop("Supply a uniquely named nonempty list of ", facet, " contrasts.", call. = FALSE)
   for (c in contrasts) {
     if (!is.numeric(c) || !is.null(dim(c)) || !length(c) || any(!is.finite(c)) ||
         is.null(names(c)) || anyNA(names(c)) || anyDuplicated(names(c)) ||
         any(!nzchar(names(c))) || !any(c != 0) ||
         abs(sum(c / max(abs(c)))) > 1e-10 ||
-        any(vapply(designs, function(d) any(!names(c) %in% d$Rater), logical(1))))
-      stop("Each rater contrast needs finite named weights summing to zero and raters present in every design.", call. = FALSE)
+        any(vapply(designs, function(d) any(!names(c) %in% d[[facet]]), logical(1))))
+      stop("Each facet contrast needs finite named weights summing to zero and levels present in every design.", call. = FALSE)
   }
   contrasts
 }
@@ -53,7 +53,7 @@ rater_contrast_interval <- function(coefficients, covariance, weights, truth, le
 }
 
 summarize_rater_contrasts <- function(rows) {
-  if (is.null(rows)) stop("No rater contrasts were requested for this simulation.", call. = FALSE)
+  if (is.null(rows)) stop("No contrasts were requested for this simulation.", call. = FALSE)
   groups <- unique(rows[c("Design", "Contrast")])
   out <- lapply(seq_len(nrow(groups)), function(i) {
     r <- rows[rows$Design == groups$Design[i] & rows$Contrast == groups$Contrast[i], ]
@@ -61,16 +61,23 @@ summarize_rater_contrasts <- function(rows) {
     covered <- provided & !is.na(r$Covered) & r$Covered
     data.frame(
       Design = groups$Design[i], Contrast = groups$Contrast[i], Level = r$Level[1L],
-      Planned = nrow(r), Attempted = sum(r$Attempted), Provided = sum(provided), Covered = sum(covered),
+      Planned = nrow(r), Attempted = sum(r$Attempted),
+      Converged = if ("Converged" %in% names(r)) sum(r$Converged, na.rm = TRUE) else NA_integer_,
+      Estimated = if ("Estimate" %in% names(r)) sum(is.finite(r$Estimate)) else NA_integer_,
+      Provided = sum(provided), Covered = sum(covered),
       ProvisionRate = mean(provided),
       ProvisionMCSE = sqrt(mean(provided) * (1 - mean(provided)) / nrow(r)),
       ConditionalCoverage = if (any(provided)) mean(r$Covered[provided]) else NA_real_,
       CoverageMCSE = if (any(provided)) sqrt(mean(r$Covered[provided]) * (1 - mean(r$Covered[provided])) / sum(provided)) else NA_real_,
       ProvidedAndCoveredRate = mean(covered),
       ProvidedAndCoveredMCSE = sqrt(mean(covered) * (1 - mean(covered)) / nrow(r)),
+      Bias = finite_mean(r$Estimate-r$Truth), RMSE = sqrt(finite_mean((r$Estimate-r$Truth)^2)),
+      MeanHalfWidth = finite_mean((r$Upper-r$Lower)/2),
       MeanWidth = finite_mean(r$Upper - r$Lower), WidthMCSE = mcse(r$Upper - r$Lower),
       stringsAsFactors = FALSE
     )
   })
-  do.call(rbind, out)
+  out <- do.call(rbind, out)
+  if ("Facet" %in% names(rows)) out$Facet <- rows$Facet[match(out$Contrast, rows$Contrast)]
+  out
 }

@@ -1,6 +1,6 @@
 plot.mfrmplanr_simulation <- function(x, y = NULL,
                                      type = c("precision", "availability", "overview", "error", "difference"),
-                                     metric = c("person", "fair", "rater", "contrast_width",
+                                     metric = c("person", "fair", "rater", "contrast_width", "contrast_half_width",
                                                 "person_available", "fair_available",
                                                 "person_r2", "scale_ratio"),
                                      x_axis = c("design", "rating_cells"),
@@ -44,7 +44,7 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
   notes <- c("Availability is not precision attainment. Counts include every planned replication.",
              "Rating cells measure scoring workload, not monetary cost or time.")
   if (type == "overview") {
-    p <- simulation_overview_report(x, info, label, unavailable)
+    p <- simulation_overview_report(x, info, label, unavailable, base_size)
     if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
     return(p)
   }
@@ -60,8 +60,7 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
       d$Label <- ifelse(is.finite(d$Value), paste0("n = ", d$Replicates,
         ifelse(is.finite(d$MCSE), " runs", " runs; MCSE unavailable")),
         ifelse(s$Attempted == 0L, unavailable, "No complete-score runs"))
-      xlabel <- paste0("Fair Average RMSE (", scale, "; lower is better)\n",
-                       "Bars: \u00b11 Monte Carlo SE; complete-score runs only")
+      xlabel <- paste0("Fair Average RMSE (", scale, ")")
     } else {
       a <- x$paired_fair_rmse
       if (is.null(a) || !nrow(a)) stop("Difference plots require at least two candidates.", call. = FALSE)
@@ -70,8 +69,7 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
       d$Label <- ifelse(is.finite(d$Value), paste0("n = ", d$Replicates,
         ifelse(is.finite(d$MCSE), " matched runs", " matched runs; MCSE unavailable")),
         "No jointly complete runs")
-      xlabel <- paste0("RMSE difference from ", a$Reference[1L], " (", scale,
-                       ")\nNegative: lower error; bars: \u00b11 Monte Carlo SE")
+      xlabel <- paste0("RMSE difference from ", a$Reference[1L], " (", scale, ")")
     }
     d$Design <- factor(d$Design, levels = rev(s$Design[s$Design %in% as.character(d$Design)]))
     d$Lower <- d$Value - d$MCSE
@@ -86,7 +84,8 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
       ggplot2::expand_limits(x = 0) + ggplot2::labs(x = xlabel, y = NULL)
     if (type == "difference") p <- p + ggplot2::geom_vline(xintercept = 0, linetype = 2)
     notes <- c(notes,
-      "Monte Carlo SE describes simulation error, not individual-score uncertainty or a prediction interval.",
+      "Bars extend one Monte Carlo SE on either side of the mean. The lower limit for RMSE is truncated at zero.",
+      "Negative paired differences indicate lower RMSE than the reference design.",
       "Complete-score subsets can differ between candidates; the difference plot uses jointly complete replications.",
       "The reference score averages expected ratings over explicit cells and weights; it is not necessarily FACETS Fair(M).")
   }

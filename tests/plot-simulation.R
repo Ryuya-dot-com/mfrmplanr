@@ -15,12 +15,20 @@ if (requireNamespace('ggplot2',quietly=TRUE)) {
  stopifnot(identical(p$data$Value,c(8,4,98.75,NA,.2,NA)),
    identical(p$data$Numerator,c(8,4,79,0,19,0)),
    grepl('79 / 80',p$data$Label[3]),grepl('19 / 20',p$data$Label[3]),
-   p$data$Label[4]=='Not evaluated: disconnected')
- stopifnot(grepl('4 examinees',p$labels$subtitle),
-   grepl('20 simulated datasets',p$labels$subtitle),
-   grepl('50.0% fewer ratings',p$labels$caption,fixed=TRUE),
-   grepl('no jointly complete datasets',p$labels$caption,fixed=TRUE),
-   grepl('do not select a preferred plan',p$labels$caption,fixed=TRUE))
+   p$data$Label[4]=='Not evaluated: disconnected', p$data$Label[6]=='\u2014',
+   !grepl('19 / 20', p$data$Label[5]), p$data$Denominator[5] == 20)
+ notes <- attr(p, "mfrmplanr_notes")
+ stopifnot(any(grepl('4 examinees', notes)), any(grepl('20 simulated datasets', notes)),
+   any(grepl('50.0% fewer ratings', notes, fixed = TRUE)),
+   any(grepl('no jointly complete datasets', notes)),
+   any(grepl('do not select a preferred plan', notes)))
+ labelled <- p + ggplot2::labs(title = "Study A", subtitle = "Two plans", caption = "Pilot")
+ stopifnot(identical(labelled$labels$title, "Study A"),
+   identical(labelled$labels$subtitle, "Two plans"), identical(labelled$labels$caption, "Pilot"))
+ if (requireNamespace("plotly", quietly = TRUE)) {
+   w <- plot(x, type = "overview", interactive = TRUE)
+   stopifnot(is.null(w$x$layout$title), identical(attr(w, "mfrmplanr_notes"), notes))
+ }
  p <- plot(x,type='error')
  stopifnot(p$data$Lower[1]==.17,p$data$Upper[1]==.23,
    p$data$Label[2]=='Not evaluated: disconnected',grepl('1\u20134',p$labels$x))
@@ -40,6 +48,7 @@ if (requireNamespace('ggplot2',quietly=TRUE)) {
      stopifnot(inherits(try(do.call(plot, c(list(x=x, type=type), arguments)), silent=TRUE), 'try-error'))
    }
    p<-plot(x,type=type);ggplot2::ggplot_build(p)
+   stopifnot(is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption))
    tmp<-tempfile();saveRDS(x,tmp);r<-readRDS(tmp);unlink(tmp)
    stopifnot(identical(plot(r,type=type)$data,p$data))
  }

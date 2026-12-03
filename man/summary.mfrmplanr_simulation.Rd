@@ -7,7 +7,8 @@ Fair Average evaluation, with explicit denominators.}
 \usage{
 \method{summary}{mfrmplanr_simulation}(object,
     type = c("overview", "targets", "conditions", "specification",
-             "contrasts", "decisions", "precision", "ranking"), ...)
+             "contrasts", "decisions", "precision", "ranking", "fair_average",
+             "diagnostics", "bias"), ...)
 \method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
 }
 \arguments{
@@ -17,13 +18,18 @@ row per design and evaluation target; conditions returns design conditions;
 specification returns the structured generation, estimation, evaluation and
 assignment settings. Contrasts summarizes optional severity interval performance;
 decisions summarizes cut decisions, precision summarizes user-specified precision
-goals.}
+goals. Fair average reports common-reference score recovery and conditional
+interval coverage. Diagnostics summarizes retained separation and level fit.}
 \item{...}{Additional arguments. Passed to data-frame printing by print;
 for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
 For precision: targets, metric and tolerance, described below.
 For ranking: \code{min_usable_rate} (default 0.90), \code{min_person_r2},
 \code{max_person_rmse}, \code{max_rater_rmse} and \code{max_fair_rmse}.
-Use NULL to omit a threshold. Other summary modes reject additional arguments.}
+Use NULL to omit a threshold. For diagnostics: \code{fit_basis} is
+\code{"plugin"} (default) or \code{"posterior"} for MML; \code{mnsq_range}
+is a pair of screening limits (default 0.70 and 1.30). Old results without
+posterior statistics keep those entries unavailable. For bias:
+\code{adjustment} is \code{"holm"} (default) or \code{"none"}.}
 \item{row.names}{Whether print displays row names.}
 }
 \details{
@@ -63,6 +69,39 @@ fitted location origin when candidate rater panels differ.
 Older results can expose the overview and target summary when their stored
 columns suffice. Missing structured conditions/specification or denominator
 columns cause an explicit error rather than reconstructing unrecorded facts.
+}
+\section{Target cell detection and familywise error}{
+Supply \code{bias_target = list(rater = "r1", criterion = "A", shift = 0.5)}
+to simulate a local severity change. \code{summary(x, type = "bias")} uses
+the two-sided local cell tests from the fitted model (the local table in
+\code{mfrmr::estimate_bias()}) at 0.05.
+For each design and estimator the family is all distinct scheduled
+rater-by-criterion cells. Detection counts rejections for the named cell
+under the shifted data. Familywise error counts null replications with
+any rejection. Both require an inference-ready fit, full step-category
+support and finite tests for the entire planned family. Detection also
+requires the target to occur in the candidate. Rates and exact 95 percent
+Monte Carlo intervals use evaluable replications. Counts over all planned
+replications report the probability of obtaining an evaluable event.
+No evaluable replications yield a missing conditional rate. Counts, raw and
+adjusted p-values for the target or minimum across the family, and failure
+reasons are retained per replication in \code{x$bias_screen}.
+}
+\section{Fair Average, separation and fit}{
+Request \code{reference_plan} and/or \code{keep_diagnostics = TRUE} during
+simulation. For Fair Average, RMSE and bias summarize replications where
+every planned person has a score. Interval availability and coverage count
+person-replications. Conditional coverage uses provided intervals as its
+denominator; provided-and-covered uses every planned score. Mean interval
+width is in rubric points and averages over all provided intervals.
+For separation, each finite facet statistic from an inference-ready fit
+contributes one value per replication. For Infit/Outfit, the mean first
+averages finite level statistics within a replication. MCSE uses the variation
+between contributing replication means. Below/above counts use strict limits
+and count individual finite level statistics; their sum divided by evaluated
+values is the outside rate. MCSEs for interval rates and the outside rate use
+replication-level numerator and denominator counts. Planned denominators include excluded replications
+and unavailable levels. These descriptive summaries do not alter the ranking.
 }
 \section{Design ranking}{
 Ranking uses all planned replications as the denominator of \code{UsableRate}
@@ -153,8 +192,8 @@ precision is uncertain when few replications contribute.
 Use summary(x, type = "precision", targets = c(0.25, 0.5),
 metric = "person_error") for absolute error targets on the generating logit
 scale; metric = "fair_error" uses common-reference rating units. Both require
-keep_scores. Metric "contrast_width" evaluates total severity-contrast interval
-width and requires requested rater contrasts. Targets must be nonnegative;
+keep_scores. Metric "contrast_half_width" uses half the interval width. Metric "contrast_width" evaluates total facet-contrast interval
+width and requires requested facet contrasts. Targets must be nonnegative;
 attainment includes equality using the numeric tolerance rule (default
 8 times machine epsilon). ConditionalRate divides attained by available;
 AvailableAndMetRate divides by all planned scores/intervals, retaining failures.

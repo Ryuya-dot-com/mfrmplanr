@@ -123,6 +123,9 @@ applicable.
 \code{mfrmplanr_bn_risk} object; \code{predict_design_risk()} returns a data
 frame of candidate readiness probabilities; \code{query_bn_risk()} returns an
 \code{mfrmplanr_bn_query} posterior summary.
+Network plots store generating conditions or the forecast basis and supplied
+evidence in \code{attr(p, "mfrmplanr_notes")}. Add an optional title or
+caption to a static plot with \code{ggplot2::labs()}.
 }
 \examples{
 edges <- data.frame(
