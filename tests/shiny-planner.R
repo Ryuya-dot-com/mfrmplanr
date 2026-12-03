@@ -52,6 +52,22 @@ if (requireNamespace("shiny", quietly = TRUE) &&
               "Tier" %in% names(res$ranking),
               isTRUE(res$bn_post$fitted))
 
+    # A previous selection can briefly outlive its options when the UI is rebuilt.
+    check_roster <- function(file, designs, plan) {
+      saved <- utils::read.csv(file, check.names = FALSE, stringsAsFactors = FALSE)
+      stopifnot(basename(file) == sprintf("mfrmplanr_roster_%s.csv", plan),
+                identical(as.list(saved), lapply(designs[[plan]], as.character)))
+    }
+    designs <- res$base_comp$designs
+    ranked <- unique(res$ranking$BaseDesign)
+    plan <- names(designs)[2L]
+    session$setInputs(preview_design = plan, roster_plan_select = plan)
+    check_roster(output$downloadPreRoster, designs, plan)
+    check_roster(output$downloadPostRoster, designs, plan)
+    session$setInputs(preview_design = "old_plan", roster_plan_select = "old_plan")
+    check_roster(output$downloadPreRoster, designs, names(designs)[1L])
+    check_roster(output$downloadPostRoster, designs, ranked[1L])
+
     # Generated R script must contain ZERO private ::: calls and execute cleanly end-to-end
     script_src <- code_text()
     stopifnot(nzchar(script_src),

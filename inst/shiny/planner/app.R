@@ -39,6 +39,39 @@ planner_bn_image <- function(model, alt, ...) {
   tags$img(src = knitr::image_uri(file), alt = alt, style = "max-width:100%; height:auto;")
 }
 
+# Use the same valid design for the roster filename and contents.
+planner_roster_download <- function(session, id, get_designs, get_selection) {
+  filename <- function(plan) sprintf("mfrmplanr_roster_%s.csv", plan)
+  if (is_webr) {
+    # Read the plan from the click, even if Shiny is still processing its select input.
+    url <- session$registerDataObj(id, NULL, function(data, request) {
+      designs <- isolate(get_designs())
+      plan <- parseQueryString(request$QUERY_STRING)$plan
+      if (length(plan) != 1L || !plan %in% names(designs)) {
+        return(httpResponse(409L, "text/plain", "That plan is no longer available."))
+      }
+      con <- rawConnection(raw(), "wb")
+      on.exit(close(con))
+      utils::write.csv(designs[[plan]], con, row.names = FALSE)
+      httpResponse(200L, "text/csv", rawConnectionValue(con),
+                   list(`Content-Disposition` = sprintf('attachment; filename="%s"', filename(plan))))
+    })
+    return(renderText(url))
+  }
+  roster <- reactive({
+    designs <- get_designs()
+    req(length(designs) > 0L)
+    selected <- get_selection()
+    if (length(selected) != 1L || !selected %in% names(designs)) selected <- names(designs)[1L]
+    designs[selected]
+  })
+  downloadHandler(
+    filename = function() filename(names(roster())),
+    content = function(file) utils::write.csv(roster()[[1L]], file, row.names = FALSE),
+    contentType = "text/csv"
+  )
+}
+
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
     span(label_txt),
@@ -54,6 +87,7 @@ default_facet_catalog <- list(
 )
 
 ui <- fluidPage(
+  if (is_webr) tags$head(tags$script(src = "planner-csv.js")),
   # Load Plotly before the first asynchronous widget can render.
   plotly::plot_ly()$dependencies,
   tags$head(tags$style(HTML("
@@ -346,7 +380,8 @@ ui <- fluidPage(
               selected = "information"
             )),
             div(style = "margin-bottom: 15px;",
-                downloadButton("downloadPreRoster", "Download Assignment Roster (.csv)"))
+                downloadButton("downloadPreRoster", "Download Assignment Roster (.csv)", class = "planner-csv",
+                               `data-roster-select` = "preview_design"))
           ),
           plotlyOutput("preDesignPlotly", height = "420px")
         ),
@@ -654,24 +689,23 @@ server <- function(input, output, session) {
     )
   })
 
+  # Rebuilding the same options can reset a selection just before a download.
+  preview_plans <- reactiveVal(NULL)
+  observe({
+    plans <- tryCatch(names(current_comparison()$designs), shiny.silent.error = function(e) NULL)
+    preview_plans(plans)
+  })
   output$previewDesignUI <- renderUI({
-    comp <- current_comparison()
-    nms <- names(comp$designs)
-    selectInput("preview_design", "Candidate design to inspect / export", choices = nms, selected = nms[1L])
+    plans <- req(preview_plans())
+    selected <- isolate(input$preview_design) %||% plans[1L]
+    if (!selected %in% plans) selected <- plans[1L]
+    selectInput("preview_design", "Candidate design to inspect / export", choices = plans, selected = selected)
   })
 
-  output$downloadPreRoster <- downloadHandler(
-    filename = function() {
-      comp <- current_comparison()
-      dsn <- input$preview_design %||% names(comp$designs)[1L]
-      sprintf("mfrmplanr_roster_%s.csv", dsn)
-    },
-    content = function(file) {
-      comp <- current_comparison()
-      dsn <- input$preview_design %||% names(comp$designs)[1L]
-      if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
-      utils::write.csv(comp$designs[[dsn]], file, row.names = FALSE)
-    }
+  output$downloadPreRoster <- planner_roster_download(
+    session, "downloadPreRoster",
+    function() current_comparison()$designs,
+    function() input$preview_design
   )
 
   output$preAuditTable <- renderTable({
@@ -862,31 +896,27 @@ server <- function(input, output, session) {
     base_plans <- unique(res$ranking$BaseDesign)
     div(
       class = "action-bar",
-      div(downloadButton("downloadCSV", "Download Summary Table (.csv)")),
+      div(downloadButton("downloadCSV", "Download Summary Table (.csv)", class = "planner-csv")),
       div(selectInput("roster_plan_select", "Assignment roster plan", choices = base_plans, selected = base_plans[1L])),
       div(style = "margin-bottom: 15px;",
-          downloadButton("downloadPostRoster", "Download Selected Assignment Roster (.csv)"))
+          downloadButton("downloadPostRoster", "Download Selected Assignment Roster (.csv)", class = "planner-csv",
+                               `data-roster-select` = "roster_plan_select"))
     )
   })
 
   output$downloadCSV <- downloadHandler(
     filename = function() sprintf("mfrmplanr_summary_%s.csv", format(Sys.Date(), "%Y%m%d")),
-    content = function(file) utils::write.csv(sim_res()$ranking, file, row.names = FALSE)
+    content = function(file) utils::write.csv(sim_res()$ranking, file, row.names = FALSE),
+    contentType = "text/csv"
   )
 
-  output$downloadPostRoster <- downloadHandler(
-    filename = function() {
+  output$downloadPostRoster <- planner_roster_download(
+    session, "downloadPostRoster",
+    function() {
       res <- sim_res()
-      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
-      sprintf("mfrmplanr_roster_%s.csv", pl)
+      res$base_comp$designs[unique(res$ranking$BaseDesign)]
     },
-    content = function(file) {
-      res <- sim_res()
-      pl <- input$roster_plan_select %||% res$ranking$BaseDesign[1L]
-      designs <- res$base_comp$designs
-      if (!pl %in% names(designs)) pl <- names(designs)[1L]
-      utils::write.csv(designs[[pl]], file, row.names = FALSE)
-    }
+    function() input$roster_plan_select
   )
 
   output$tradeoffPlotly <- renderPlotly({

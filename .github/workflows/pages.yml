@@ -175,6 +175,7 @@ jobs:
           "$RUNNER_TEMP/planner-test/node_modules/.bin/playwright-core" install --with-deps webkit
           export NODE_PATH="$RUNNER_TEMP/planner-test/node_modules"
           node scripts/check-planner-studio.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-csv.cjs http://127.0.0.1:8765/app/
           node scripts/check-planner-browser.cjs http://127.0.0.1:8765/app/
 
       - name: Upload GitHub Pages artifact
