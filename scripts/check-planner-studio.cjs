@@ -1,0 +1,54 @@
+// Exercise the two browser-only failures against an exported planner.
+const assert = require("node:assert/strict");
+const { readFile } = require("node:fs/promises");
+const { chromium, webkit } = require("playwright-core");
+
+async function checkStudio(browserType, url) {
+  const browser = await browserType.launch(browserType === chromium ? { channel: "chrome" } : {});
+  try {
+    const page = await browser.newPage({ acceptDownloads: true });
+    page.setDefaultTimeout(180000);
+    await page.goto(url);
+    const app = page.frameLocator("iframe").first();
+    await app.locator("#preAuditTable tbody tr").first().waitFor();
+    await app.locator('#tabs a[data-value="Bayesian Network Studio"]').click();
+
+    async function checkNetwork(alt, tableText) {
+      const img = app.getByRole("img", { name: alt, exact: true });
+      await img.waitFor();
+      assert.ok(await img.evaluate(async el => {
+        await el.decode();
+        return el.naturalWidth > 0 && el.naturalHeight > 0;
+      }));
+      await app.locator("#bnQueryTable tbody tr").filter({ hasText: tableText }).first().waitFor();
+      return img.getAttribute("src");
+    }
+    const risk = await checkNetwork("Operational risk network", "TargetPrecisionMet");
+    await app.locator('input[name="bn_view_mode"][value="generator"]').check();
+    const generator = await checkNetwork("Psychometric and halo generating network", "Ability");
+    assert.notEqual(risk, generator);
+
+    await app.locator('#tabs a[data-value="Reproducible R Code"]').click();
+    await app.locator("summary").filter({ hasText: "Advanced" }).click();
+    await app.locator("#seed").fill("4121");
+    await app.locator("#seed").press("Tab");
+    const code = app.locator("#codeBlock").filter({ hasText: "seed = 4121L" });
+    await code.waitFor();
+    const expected = await code.textContent();
+    assert.match(expected, /%02d/);
+    const ready = page.waitForEvent("download");
+    await app.locator("#downloadCode").click();
+    const download = await ready;
+    assert.equal(download.suggestedFilename(), "run_mfrmplanr_design.R");
+    assert.equal(await readFile(await download.path(), "utf8"), expected + "\n");
+    console.log(browserType.name(), "rendered both networks and downloaded the displayed R script");
+  } finally {
+    await browser.close();
+  }
+}
+
+async function main() {
+  for (const engine of [webkit, chromium]) await checkStudio(engine, process.argv[2]);
+}
+
+main().catch(error => { console.error(error); process.exitCode = 1; });

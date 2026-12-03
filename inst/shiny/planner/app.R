@@ -30,6 +30,15 @@ planner_plot <- function(fun, ...) {
   })
 }
 
+# Render outside the nested Shiny graphics callback in webR (WebKit stack limit).
+planner_bn_image <- function(model, alt, ...) {
+  file <- tempfile(fileext = ".png")
+  on.exit(unlink(file))
+  graph <- graphics::plot(model, ...)
+  shiny::plotPNG(function() print(graph), filename = file, width = 900, height = 410, res = 96)
+  tags$img(src = knitr::image_uri(file), alt = alt, style = "max-width:100%; height:auto;")
+}
+
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
     span(label_txt),
@@ -422,7 +431,7 @@ ui <- fluidPage(
             " quantifies how strongly each node drives ", tags$code("TargetPrecisionMet"),
             " (aligned directly with your Target r\u00b2 and Max. Rater RMSE sliders after simulation)."
           ),
-          plotOutput("bnPlot", height = "410px"),
+          uiOutput("bnPlot"),
           tableOutput("bnQueryTable")
         ),
         tabPanel(
@@ -434,7 +443,7 @@ ui <- fluidPage(
             " functions (suitable for OSF/Zenodo preregistrations, supplements, or high-replication batch runs)."
           ),
           verbatimTextOutput("codeBlock"),
-          downloadButton("downloadCode", "Download Script (.R)")
+          uiOutput("scriptDownloadLink")
         )
       )
     )
@@ -943,7 +952,7 @@ server <- function(input, output, session) {
     )
   })
 
-  output$bnPlot <- renderPlot({
+  output$bnPlot <- renderUI({
     pal <- input$palette %||% "okabe_ito"
     if (identical(input$bn_view_mode, "generator")) {
       comp <- current_comparison()
@@ -955,13 +964,14 @@ server <- function(input, output, session) {
         workload_drift = input$workload_drift %||% 0,
         include_baseline_dag = TRUE
       )
-      return(plot(bn_g, palette = pal))
+      return(planner_plot(planner_bn_image, bn_g, alt = "Psychometric and halo generating network", palette = pal))
     }
     bn_obj <- if (input$run_btn > 0L) sim_res()$bn_post else bn_operational_risk()
     comp <- current_comparison()
     dsn <- input$preview_design %||% names(comp$designs)[1L]
     if (!dsn %in% names(comp$designs)) dsn <- names(comp$designs)[1L]
-    plot(bn_obj, evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
+    planner_plot(planner_bn_image, bn_obj, alt = "Operational risk network",
+                 evidence = active_evidence(), comparison = comp, design = dsn, palette = pal)
   })
 
   output$bnQueryTable <- renderTable({
@@ -1021,10 +1031,14 @@ server <- function(input, output, session) {
 
   output$codeBlock <- renderText(code_text())
 
-  output$downloadCode <- downloadHandler(
-    filename = function() "run_mfrmplanr_design.R",
-    content = function(file) writeLines(code_text(), con = file)
-  )
+  output$scriptDownloadLink <- renderUI({
+    # A static Pages site has no Shiny session route for downloads.
+    script <- enc2utf8(paste0(code_text(), "\n"))
+    href <- paste0("data:text/plain;charset=utf-8,",
+                   utils::URLencode(script, reserved = TRUE, repeated = TRUE))
+    tags$a(id = "downloadCode", class = "btn btn-default", href = href,
+           download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+  })
 }
 
 shinyApp(ui = ui, server = server)
