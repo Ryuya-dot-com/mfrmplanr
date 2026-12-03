@@ -343,6 +343,13 @@ ui <- fluidPage(
         )
       ),
 
+      checkboxGroupInput("measurement_reports", "Additional results",
+                         choices = c("Rater by criterion bias" = "bias")),
+      conditionalPanel("input.measurement_reports && input.measurement_reports.indexOf('bias') >= 0",
+        div(class = "compact-row",
+          div(selectInput("bias_rater", "Rater", choices = paste0("r", 1:6), selectize = FALSE)),
+          div(selectInput("bias_criterion", "Criterion", choices = sprintf("Cr%02d", 1:4), selectize = FALSE))),
+        numericInput("bias_shift", "Target severity shift (logits; positive = harsher)", value = 0.5, step = 0.05)),
       actionButton("run_btn", "Run Simulation", class = "btn-primary", disabled = TRUE,
                    onclick = "this.textContent = 'Running…'",
                    style = "width:100%; font-weight:600; margin-top:8px;"),
@@ -398,6 +405,7 @@ ui <- fluidPage(
           ),
           htmlOutput("summaryKable"),
           br(),
+          uiOutput("biasSummary"),
           uiOutput("downloadSummaryUI")
         ),
         tabPanel(
@@ -650,6 +658,49 @@ server <- function(input, output, session) {
     )
   })
 
+  criterion_levels <- reactive({
+    ef <- extra_facets_df()
+    n <- ef$levels[ef$name == "Criterion"]
+    if (length(n) && n >= 2L) sprintf("Cr%02d",seq_len(n)) else character()
+  })
+  observeEvent(input$n_rater, {
+    ids <- paste0("r", seq_len(input$n_rater))
+    old <- input$bias_rater
+    updateSelectInput(session, "bias_rater", choices = ids, selected = if (length(old) && old %in% ids) old else ids[1L])
+  })
+  observeEvent(criterion_levels(), {
+    ids <- criterion_levels()
+    old <- input$bias_criterion
+    updateSelectInput(session, "bias_criterion", choices = ids,
+                      selected = if (length(old) && old %in% ids) old else head(ids, 1L))
+  }, ignoreNULL = FALSE)
+  selected_bias <- function() {
+    if (!"bias" %in% input$measurement_reports) return(NULL)
+    validate(need(length(input$bias_rater) && length(input$bias_criterion) && nzchar(input$bias_criterion),
+                  "Select a rater and a criterion for bias screening."),
+             need(isTRUE(is.finite(input$bias_shift) && input$bias_shift != 0), "Enter a nonzero severity shift."))
+    list(rater = input$bias_rater, criterion = input$bias_criterion, shift = input$bias_shift)
+  }
+  output$biasSummary <- renderUI({
+    x <- req(result())$bias_report
+    if (is.null(x)) return(NULL)
+    tagList(h4("Rater by criterion bias"),
+      p(sprintf("%s × %s, severity shift %+.2f logits. Holm screening at 5%% across scheduled cells. Rates use complete, evaluable screens.", x$Rater[1], x$Criterion[1], x$Shift[1])),
+      if (!is.null(result()$simulation$settings$bn_model))
+        p("Both screening conditions use additive ratings with the same observed roster. The main simulation retains the selected BN effects."),
+      div(style = "overflow-x:auto", tableOutput("biasTable")),
+      downloadButton("biasCSV", "Bias comparison (.csv)", class = "planner-csv"))
+  })
+  output$biasTable <- renderTable({
+    x <- req(result()$bias_report)
+    rate <- function(events, eligible, value) ifelse(eligible > 0L, sprintf("%d/%d (%.1f%%)", events, eligible, 100 * value), "0/0 (unavailable)")
+    data.frame(Design = x$Design, `Target ratings` = x$TargetRatings, `Family cells` = x$FamilyCells,
+      `Planned reps` = x$PlannedReplicates,
+      `Target detected (shifted)` = rate(x$TargetDetections, x$TargetEvaluable, x$DetectionRate),
+      `Any false flag (null)` = rate(x$NullFalseFlags, x$NullEvaluable, x$FamilywiseError), check.names = FALSE)
+  }, digits = 0)
+  output$biasCSV <- downloadHandler("mfrmplanr_bias_comparison.csv",
+    content = function(file) utils::write.csv(req(result()$bias_report), file, row.names = FALSE), contentType = "text/csv")
   current_params <- reactive({
     comp <- current_comparison()
     ef <- extra_facets_df()
@@ -806,7 +857,8 @@ server <- function(input, output, session) {
         seed = as.integer(input$seed %||% 2026L),
         keep_scores = TRUE,
         bn_model = bn_gen,
-        bn_risk = bn_rsk
+        bn_risk = bn_rsk,
+        bias_target = selected_bias()
       )
       if ("MML" %in% args$method) args$mml_population <- input$mml_population %||% "estimate"
 
@@ -829,7 +881,9 @@ server <- function(input, output, session) {
             min_person_r2 = t_rel,
             max_rater_rmse = t_rrmse
           )
-          result(list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen, base_comp = comp))
+          bias_report <- if (!is.null(args$bias_target)) summary(sim, type = "bias")
+          result(list(simulation = sim, ranking = rk, bn_post = bn_post, bn_gen = bn_gen,
+                      base_comp = comp, bias_report = bias_report))
           running(FALSE)
           run_status("Simulation complete. Results are in Decision Summary.")
           updateTabsetPanel(session, "tabs", selected = "Decision Summary")
@@ -1054,7 +1108,8 @@ server <- function(input, output, session) {
       halo_sd = input$halo_sd %||% 0,
       workload_drift = input$workload_drift %||% 0,
       use_bn_missingness = isTRUE(input$use_bn_missingness),
-      seed = input$seed %||% 2026L
+      seed = input$seed %||% 2026L,
+      bias_target = selected_bias()
     )
   })
 

@@ -9,6 +9,9 @@ workload limit. For connected assignments, `simulate_rating_designs()` can
 compare expected examinee scoring error and the proportion of usable
 calibrations in an ordinal rating scale scenario.
 
+If you are planning a speaking assessment, start with the worked example
+[Plan a rater-by-criterion bias screen](#plan-a-rater-by-criterion-bias-screen).
+
 Assignment checks and discrete Bayesian network risk forecasts run in base R.
 Simulation and theoretical/diagnostic plot wrappers use `mfrmr` 0.4.0 or later;
 plots use `ggplot2` (and optional `plotly` for `interactive = TRUE`). Launch the
@@ -33,6 +36,110 @@ R CMD INSTALL /path/to/mfrmplanr
 ```
 
 `glmmplanr` covers sample-size planning for binary participant-by-item designs.
+
+## Plan a rater-by-criterion bias screen
+
+Imagine that six raters will score a speaking test. Each student submits one
+recording. Two raters listen to it and each gives four marks on a 1–5 scale.
+Before collecting the recordings, the team has a question. **If one rater is
+unusually strict on Accuracy, how often would our review actually pick it up?** A
+rater who is generally strict can still use Accuracy in line with their usual
+standard. Here the concern is an *extra* drop specific to that criterion.
+
+We can try the review on simulated scores where we know what happened. First,
+give one rater that extra strictness on Accuracy and count how often the review
+flags that particular rater and criterion. Then generate scores with everyone's
+usual strictness and count how often **any** of the 24 rater–criterion
+combinations gets flagged. The first count measures detection. The second
+measures false alarms for the team reviewing the whole panel.
+
+| Students | Total marks | Recordings scored by the selected rater | Target flagged with a shift | Any false alarm with no shift |
+| ---: | ---: | ---: | ---: | ---: |
+| 120 | 960 | 40 | 79 of 400 trials (19.8%) | 0 of 400 |
+| 240 | 1,920 | 80 | 304 of 400 trials (76.0%) | 1 of 400 |
+
+With 120 students, the review missed the planted shift **321 times in 400
+trials**. An empty list of flags would offer little reassurance. With 240,
+the review missed it 96 times. The larger plan requires each rater to listen
+to 80 recordings instead of 40. Giving four marks to one
+recording still gives that rater only one opportunity to judge its Accuracy.
+These numbers describe this panel, this size of shift and this review rule.
+For a new test, change the shift to one that would justify reviewing recordings
+and compare assignments the team can afford.
+
+The companion analysis uses previously scored synthetic data to ask the same
+question after collection. The planning example specifies a new panel and a
+hypothetical shift, chosen independently of the estimated gap in that analysis.
+[Read the Accuracy example in mfrmr](https://ryuya-dot-com.github.io/mfrmr/articles/mfrmr-assessment.html#did-one-rater-score-accuracy-unusually-low)
+
+<details>
+<summary>Measurement assumptions, uncertainty and reproducible R code</summary>
+
+Here the roster labels are `r3` and `Cr02`. We call the second criterion
+Accuracy in the example. The six raters form a fixed panel and pairs
+rotate in a connected spiral. One ability is drawn from a standard normal
+population per student. There are four shared thresholds (RSM) and complete
+ratings. In the shifted condition, 0.75 logit of severity is added only to the
+target cell. At fixed ability this multiplies the odds of each category
+relative to the one below by exp(−0.75), about 0.47. The corresponding change
+in expected rubric points depends on the starting score probabilities.
+
+Both conditions fit an additive model by marginal maximum likelihood (MML),
+estimating the population mean and SD. Both use the same abilities, response
+draws and roster within a replicate. All 24 scheduled cells form one family
+of two-sided local tests with Holm adjustment at 5%. **Detection** counts a
+flag at the specified cell under the shift. **Familywise error** counts any
+flag under the complete null. A flag is two-sided, so this detection count
+does not require a separate check of the estimated direction. Choosing the
+target in advance still leaves 24 tests when the team reviews all 24 cells.
+
+All 400 trials per design gave a complete family in each condition. The exact
+95% binomial Monte Carlo intervals for detection were 16.0–24.0% and
+71.5–80.1%. For familywise error they were 0–0.92% and 0.006–1.38%.
+Zero observed false alarms is compatible with a small positive rate. These
+intervals quantify simulation uncertainty for each design under the stated
+assumptions. Designs share random draws, so uncertainty for their *difference*
+requires paired replicate outcomes. If some fits cannot be evaluated,
+compare `TargetEvaluable` and `NullEvaluable` with `PlannedReplicates`.
+`DetectedPerPlanned` answers how often the design delivered a target flag
+across **all** trials.
+
+```r
+library(mfrmplanr)
+designs <- create_candidate_grid(
+  n_examinees = c(120L, 240L), n_raters = 6L, criteria = sprintf("Cr%02d", 1:4),
+  topology = "spiral", raters_per_examinee = 2L
+)
+p <- make_planning_parameters(designs, n_cat = 5L, seed = 20261203L)
+simulation <- simulate_rating_designs(
+  designs, thresholds = p$thresholds, rater_severity = p$rater_severity,
+  criterion_difficulty = p$criterion_difficulty, rating_min = p$rating_min,
+  model = "RSM", method = "MML", mml_population = "estimate",
+  bias_target = list(rater = "r3", criterion = "Cr02", shift = 0.75),
+  nsim = 400L, seed = 20261203L, threads = 2L
+)
+screen <- summary(simulation, type = "bias")
+screen[c("Design", "TargetPersons", "TargetEvaluable", "TargetDetections",
+         "NullEvaluable", "NullFalseFlags", "PlannedReplicates")]
+```
+
+The recorded run used mfrmplanr 0.2.0 and mfrmr 0.4.0. The paired outcomes are available in
+`simulation$bias_screen` and as a [CSV of the 800 simulated trials](https://ryuya-dot-com.github.io/mfrmplanr/examples/accuracy-screen-trials.csv).
+To re-count detections and false alarms, count finite `TargetHolm` and
+`NullMinHolm` values below 0.05 within each design. To explore what happens when each test
+is read without multiplicity adjustment, use
+`summary(simulation, type = "bias", adjustment = "none")`.
+
+</details>
+
+In the planner, under **Additional results**, choose **Rater by criterion
+bias**, select your target, and enter a severity shift (positive means
+harsher). **Decision Summary** shows the detection and false-alarm counts
+over evaluable trials alongside the number planned. Download **Bias
+comparison (.csv)** for the exact Monte Carlo intervals and rates per planned trial.
+If the main simulation includes Bayesian network effects, the two screening
+conditions omit the subskill, halo and workload offsets to preserve the
+additive null.
 
 ## Create an assignment from workload constraints
 

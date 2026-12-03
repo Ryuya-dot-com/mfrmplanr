@@ -44,13 +44,21 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     session$setInputs(add_facet = 1L, subskill_chain = 0.30, halo_sd = 0.20, rater_panel = "random")
     stopifnot(nrow(extra_facets_df()) == 2L)
 
-    # Trigger simulation
+    # Screen one cell using the same inputs in the UI, its CSV and the exported R code.
+    session$setInputs(measurement_reports = "bias", bias_rater = "r3",
+                      bias_criterion = "Cr02", bias_shift = -0.75)
     session$setInputs(run_btn = 1L)
     res <- sim_res()
     stopifnot(inherits(res$simulation, "mfrmplanr_simulation"),
               nrow(res$ranking) == 4L,
               "Tier" %in% names(res$ranking),
               isTRUE(res$bn_post$fitted))
+
+    bias <- res$bias_report
+    saved_bias <- utils::read.csv(output$biasCSV)
+    stopifnot(all(bias$Shift == -0.75), all(bias$FamilyCells == 16L),
+              all(bias$PlannedReplicates == 2L),
+              isTRUE(all.equal(saved_bias, bias, check.attributes = FALSE)))
 
     # A previous selection can briefly outlive its options when the UI is rebuilt.
     check_roster <- function(file, designs, plan) {
@@ -77,7 +85,8 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     exec_env <- new.env(parent = globalenv())
     eval(parsed, envir = exec_env)
     stopifnot(inherits(exec_env$simulation, "mfrmplanr_simulation"),
-              identical(exec_env$ranking$Decision, res$ranking$Decision))
+              identical(exec_env$ranking$Decision, res$ranking$Decision),
+              isTRUE(all.equal(summary(exec_env$simulation, type = "bias"), bias)))
 
     session$setInputs(methods = character(0), run_btn = 2L)
     stopifnot(grepl("Select at least one estimator", output$runStatus, fixed = TRUE),

@@ -1,4 +1,4 @@
-// Click the three CSV links in a real Shinylive session and parse the saved files.
+// Click the CSV links in a real Shinylive session and parse the saved files.
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { readFile } = require("node:fs/promises");
@@ -46,6 +46,12 @@ async function checkCSV(engine, url) {
 
     // Keep the export test small. The simulation test exercises the full default run.
     await app.locator("#reps").evaluate(el => window.Shiny.setInputValue(el.id, 3, { priority: "event" }));
+    await app.locator('input[name="measurement_reports"][value="bias"]').check();
+    await app.locator("#bias_rater").selectOption("r3");
+    await app.locator("#bias_criterion").selectOption("Cr02");
+    await app.locator("#bias_shift").fill("-0.75");
+    await app.locator('#tabs a[data-value="Reproducible R Code"]').click();
+    await app.locator("#codeBlock").filter({ hasText: 'bias_target = list(rater = "r3", criterion = "Cr02", shift = -0.75)' }).waitFor();
     await app.locator("#run_btn").click();
     const rows = app.locator("#summaryKable tbody tr");
     await rows.first().waitFor();
@@ -56,9 +62,26 @@ async function checkCSV(engine, url) {
     assert.equal(summary.length, 6);
     assert.deepEqual(summary.map(r => [r.BaseDesign, r.Estimator, Number(r.RatingCells)]), screen);
     assert.ok(summary.every(r => Number(r.PlannedReplicates) === 3));
+    await app.locator("#biasTable tbody tr").first().waitFor();
+    const bias = parseCSV(await save("biasCSV", /^mfrmplanr_bias_comparison\.csv$/));
+    const rendered = await app.locator("#biasTable tbody tr").evaluateAll(rows =>
+      rows.map(row => Array.from(row.cells, cell => cell.textContent.trim())));
+    assert.equal(bias.length, 6);
+    assert.equal(rendered.length, bias.length);
+    assert.ok(bias.some(row => Number(row.TargetEvaluable) > 0 && Number(row.NullEvaluable) > 0));
+    for (const [i, row] of bias.entries()) {
+      assert.equal(row.Rater, "r3");
+      assert.equal(row.Criterion, "Cr02");
+      assert.equal(Number(row.Shift), -0.75);
+      assert.equal(Number(row.FamilyCells), 24);
+      assert.equal(Number(row.PlannedReplicates), 3);
+      assert.equal(rendered[i][0], row.Design);
+      assert.equal(rendered[i][4].split(" ")[0], row.TargetDetections + "/" + row.TargetEvaluable);
+      assert.equal(rendered[i][5].split(" ")[0], row.NullFalseFlags + "/" + row.NullEvaluable);
+    }
     await choose("roster_plan_select", plan);
     assert.equal(await save("downloadPostRoster", name), before);
-    console.log(engine.name(), "saved all three CSVs and matched the selected roster and displayed ranking");
+    console.log(engine.name(), "matched the bias CSV to the displayed screen and saved the summary and roster CSVs");
   } finally {
     await browser.close();
   }

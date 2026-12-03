@@ -1,5 +1,7 @@
 # mfrmplanr 0.2.0
 
+* Plan a rater-by-criterion bias screen in R or the web planner. Compare target detection and familywise false alarms under the same assignment and download the comparison as CSV.
+
 * The web planner downloads assignment rosters and the decision summary as CSV files. Roster filenames follow the exported design when the available plans change.
 * The web planner renders both Bayesian Network Studio views in WebKit and saves the displayed R script directly in the browser.
 * Upgraded estimation and diagnostic integration to `mfrmr (>= 0.4.0)`:

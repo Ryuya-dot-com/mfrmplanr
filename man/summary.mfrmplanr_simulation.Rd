@@ -7,7 +7,7 @@ Fair Average evaluation, with explicit denominators.}
 \usage{
 \method{summary}{mfrmplanr_simulation}(object,
     type = c("overview", "targets", "conditions", "specification",
-             "contrasts", "decisions", "precision", "ranking"), ...)
+             "contrasts", "decisions", "precision", "ranking", "bias"), ...)
 \method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
 }
 \arguments{
@@ -17,14 +17,21 @@ row per design and evaluation target; conditions returns design conditions;
 specification returns the structured generation, estimation, evaluation and
 assignment settings. Contrasts summarizes optional severity interval performance;
 decisions summarizes cut decisions, precision summarizes user-specified precision
-goals.}
+goals. Bias summarizes the optional rater-by-criterion screen.}
 \item{...}{Additional arguments. Passed to data-frame printing by print;
 for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
 For precision: targets, metric and tolerance, described below.
+For bias, \code{adjustment = "holm"} adjusts across the full scheduled family.
+Use \code{adjustment = "none"} for unadjusted results.
 Other summary modes reject additional arguments.}
 \item{row.names}{Whether print displays row names.}
 }
 \details{
+With \code{type = "bias"}, detection is the two-sided flag at the specified
+cell under the shift. Familywise error is any flag under the complete null.
+The cutoff is 0.05. Rates and exact binomial Monte Carlo intervals use
+evaluable families. Counts and rates per planned replication retain failures.
+
 \code{person_all} requires every planned person to have a usable score;
 \code{person_available} evaluates the finite subset after the same readiness
 and category-support gates. \code{rater_panel} requires all panel raters and

@@ -1,11 +1,12 @@
 summary.mfrmplanr_simulation <- function(object,
-    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking"), ...) {
+    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "bias"), ...) {
   type <- match.arg(type)
+  if (type == "bias") return(summarize_bias_screen(object, ...))
   if (type == "precision") return(summary_precision(object, ...))
   if (type == "decisions") return(summarize_cut_decisions(object, ...))
   if (type == "ranking") return(rank_rating_designs(object, ...))
   if (length(list(...))) {
-    stop("Additional summary arguments require type = 'decisions', 'precision', or 'ranking'.",
+    stop("Additional summary arguments require type = 'decisions', 'precision', 'ranking', or 'bias'.",
          call. = FALSE)
   }
   if (type == "contrasts") return(summarize_rater_contrasts(object$contrast_intervals))

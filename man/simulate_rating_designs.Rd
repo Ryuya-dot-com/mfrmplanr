@@ -21,9 +21,14 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         keep_diagnostics = FALSE,
                         facet_effects = NULL, step_facet = NULL,
                         bn_model = NULL, bn_risk = NULL,
-                        rater_panel = c("fixed", "random"))
+                        rater_panel = c("fixed", "random"), bias_target = NULL)
 }
 \arguments{
+  \item{bias_target}{Optional list with one scheduled \code{rater}, one
+  \code{criterion} and a finite, nonzero \code{shift} in severity logits.
+  Positive shifts make the rater harsher on that criterion. Both screening
+  conditions use the same additive-model draws and observed roster. Read
+  detection and familywise false flags with \code{summary(x, type = "bias")}.}
   \item{rater_panel}{Whether \code{rater_severity} defines one fixed panel across
   replications (\code{"fixed"}, default) or a population from which a fresh
   normal rater panel is drawn on every replication (\code{"random"}, requiring

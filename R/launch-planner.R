@@ -411,7 +411,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
                                   model, step_facet, reps, sd_person, sd_rater,
                                   rater_panel, mml_population, target_rel, target_rater_rmse,
                                   subskill_chain_weight, halo_sd, workload_drift,
-                                  use_bn_missingness, seed) {
+                                  use_bn_missingness, seed, bias_target = NULL) {
   ef <- planner_normalize_facets(extra_df)
   crit_line <- "criteria <- NULL"
   extra_lines <- "extra_facets <- NULL"
@@ -496,11 +496,12 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     ),
     "",
     sprintf(
-      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_sd = %.2f,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n%s  rater_panel = '%s',\n  seed = %dL,\n  keep_scores = TRUE,\n  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
+      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_sd = %.2f,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n%s  rater_panel = '%s',\n  seed = %dL,\n  keep_scores = TRUE,\n%s  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
       as.integer(reps), sd_person, model,
       paste(sprintf("'%s'", methods), collapse = ", "),
       if ("MML" %in% methods) sprintf("  mml_population = '%s',\n", mml_population) else "",
-      rater_panel, as.integer(seed)
+      rater_panel, as.integer(seed),
+      if (is.null(bias_target)) "" else paste0("  bias_target = ", paste(deparse(bias_target), collapse = " "), ",\n")
     ),
     "",
     sprintf(
@@ -508,6 +509,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
       target_rel, target_rater_rmse
     ),
     "print(ranking)",
+    if (!is.null(bias_target)) "print(summary(simulation, type = 'bias'))",
     "",
     "# Export recommended rating assignment roster for field scoring",
     "best_plan <- ranking$BaseDesign[1L]",
