@@ -13,6 +13,12 @@ async function checkCSV(engine, url) {
     const app = page.frameLocator("iframe").first();
     await app.locator("#preAuditTable tbody tr").first().waitFor();
 
+    // Choose a non-default cell as soon as the first design is visible.
+    await app.locator('input[name="measurement_reports"][value="bias"]').check();
+    await app.locator("#bias_rater").selectOption("r3");
+    await app.locator("#bias_criterion").selectOption("Cr02");
+    await app.locator("#bias_shift").fill("-0.75");
+
     async function save(id, expectedName) {
       const ready = page.waitForEvent("download");
       await app.locator("#" + id + "[href]:not(.disabled)").click();
@@ -46,10 +52,6 @@ async function checkCSV(engine, url) {
 
     // Keep the export test small. The simulation test exercises the full default run.
     await app.locator("#reps").evaluate(el => window.Shiny.setInputValue(el.id, 3, { priority: "event" }));
-    await app.locator('input[name="measurement_reports"][value="bias"]').check();
-    await app.locator("#bias_rater").selectOption("r3");
-    await app.locator("#bias_criterion").selectOption("Cr02");
-    await app.locator("#bias_shift").fill("-0.75");
     await app.locator('#tabs a[data-value="Reproducible R Code"]').click();
     await app.locator("#codeBlock").filter({ hasText: 'bias_target = list(rater = "r3", criterion = "Cr02", shift = -0.75)' }).waitFor();
     await app.locator("#run_btn").click();

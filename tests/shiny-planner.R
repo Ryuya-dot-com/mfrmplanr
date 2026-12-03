@@ -96,4 +96,18 @@ if (requireNamespace("shiny", quietly = TRUE) &&
               !grepl("mml_population =", code_text(), fixed = TRUE),
               grepl("Simulation complete", output$runStatus, fixed = TRUE))
   })
+
+  shiny::testServer(app_obj, {
+    session$setInputs(n_rater = 6, ef_name_1 = "Criterion", ef_levels_1 = 4, ef_sd_1 = .3)
+    criterion_updates <- character()
+    session$sendInputMessage <- function(inputId, message) {
+      if (inputId == "bias_criterion") criterion_updates <<- c(criterion_updates, message$value)
+    }
+    session$setInputs(bias_criterion = "Cr02", ef_sd_1 = .4)
+    stopifnot(!length(criterion_updates))
+    session$setInputs(ef_levels_1 = 3)
+    stopifnot(identical(criterion_updates, "Cr02"))
+    session$setInputs(bias_criterion = "Cr03", ef_levels_1 = 2)
+    stopifnot(identical(criterion_updates, c("Cr02", "Cr01")))
+  })
 }

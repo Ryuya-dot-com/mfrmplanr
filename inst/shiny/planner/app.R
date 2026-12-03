@@ -79,6 +79,11 @@ label_with_tip <- function(label_txt, tip_txt) {
   )
 }
 
+initial_bias_choices <- list(
+  bias_rater = paste0("r", 1:6),
+  bias_criterion = sprintf("Cr%02d", 1:4)
+)
+
 default_facet_catalog <- list(
   list(name = "Criterion", levels = 4L, sd = 0.30),
   list(name = "Task",      levels = 2L, sd = 0.30),
@@ -347,8 +352,8 @@ ui <- fluidPage(
                          choices = c("Rater by criterion bias" = "bias")),
       conditionalPanel("input.measurement_reports && input.measurement_reports.indexOf('bias') >= 0",
         div(class = "compact-row",
-          div(selectInput("bias_rater", "Rater", choices = paste0("r", 1:6), selectize = FALSE)),
-          div(selectInput("bias_criterion", "Criterion", choices = sprintf("Cr%02d", 1:4), selectize = FALSE))),
+          div(selectInput("bias_rater", "Rater", choices = initial_bias_choices$bias_rater, selectize = FALSE)),
+          div(selectInput("bias_criterion", "Criterion", choices = initial_bias_choices$bias_criterion, selectize = FALSE))),
         numericInput("bias_shift", "Target severity shift (logits; positive = harsher)", value = 0.5, step = 0.05)),
       actionButton("run_btn", "Run Simulation", class = "btn-primary", disabled = TRUE,
                    onclick = "this.textContent = 'Running…'",
@@ -663,16 +668,20 @@ server <- function(input, output, session) {
     n <- ef$levels[ef$name == "Criterion"]
     if (length(n) && n >= 2L) sprintf("Cr%02d",seq_len(n)) else character()
   })
+  # An unnecessary update can arrive after a user has already picked another cell.
+  sent_bias_choices <- initial_bias_choices
+  update_bias_choices <- function(id, choices) {
+    if (identical(choices, sent_bias_choices[[id]])) return()
+    sent_bias_choices[[id]] <<- choices
+    selected <- input[[id]]
+    if (length(selected) != 1L || !selected %in% choices) selected <- head(choices, 1L)
+    updateSelectInput(session, id, choices = choices, selected = selected)
+  }
   observeEvent(input$n_rater, {
-    ids <- paste0("r", seq_len(input$n_rater))
-    old <- input$bias_rater
-    updateSelectInput(session, "bias_rater", choices = ids, selected = if (length(old) && old %in% ids) old else ids[1L])
+    update_bias_choices("bias_rater", paste0("r", seq_len(input$n_rater)))
   })
   observeEvent(criterion_levels(), {
-    ids <- criterion_levels()
-    old <- input$bias_criterion
-    updateSelectInput(session, "bias_criterion", choices = ids,
-                      selected = if (length(old) && old %in% ids) old else head(ids, 1L))
+    update_bias_choices("bias_criterion", criterion_levels())
   }, ignoreNULL = FALSE)
   selected_bias <- function() {
     if (!"bias" %in% input$measurement_reports) return(NULL)
