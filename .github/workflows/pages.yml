@@ -178,6 +178,7 @@ jobs:
           node scripts/check-planner-csv.cjs http://127.0.0.1:8765/app/
           node scripts/check-planner-measurements.cjs http://127.0.0.1:8765/app/
           node scripts/check-planner-progress.cjs http://127.0.0.1:8765/app/
+          node scripts/check-planner-panel.cjs http://127.0.0.1:8765/app/
           node scripts/check-planner-browser.cjs http://127.0.0.1:8765/app/
 
       - name: Upload GitHub Pages artifact

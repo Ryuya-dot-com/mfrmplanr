@@ -20,7 +20,7 @@ document.addEventListener("click", async event => {
     }
     const disposition = response.headers.get("Content-Disposition") || "";
     const filename = /filename="([^"]+)"/i.exec(disposition)?.[1];
-    const types = { csv: "text/csv", png: "image/png", rds: "application/octet-stream" };
+    const types = { csv: "text/csv", png: "image/png", rds: "application/octet-stream", md: "text/markdown" };
     const mime = (response.headers.get("Content-Type") || "").split(";")[0].trim().toLowerCase();
     if (!response.ok || mime !== types[format] || !filename?.endsWith("." + format)) {
       throw new Error("Unexpected download response");
@@ -36,5 +36,33 @@ document.addEventListener("click", async event => {
     setTimeout(() => URL.revokeObjectURL(url), 30000);
   } catch {
     window.alert(`The ${format.toUpperCase()} could not be downloaded. Please try again.`);
+  }
+});
+
+document.addEventListener("click", async event => {
+  const btn = event.target.closest("button[data-copy-target]");
+  if (!btn) return;
+  const el = document.getElementById(btn.dataset.copyTarget);
+  if (!el) return;
+  const text = el.textContent || "";
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.append(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    const orig = btn.dataset.origLabel || btn.textContent;
+    btn.dataset.origLabel = orig;
+    btn.textContent = "Copied!";
+    setTimeout(() => { btn.textContent = orig; }, 1400);
+  } catch {
+    window.alert("Could not copy text to clipboard.");
   }
 });

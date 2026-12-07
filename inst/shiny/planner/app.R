@@ -19,6 +19,7 @@ library(mfrmplanr)
 
 `%||%` <- function(x, y) if (is.null(x) || length(x) == 0L) y else x
 is_webr <- grepl("emscripten|wasm", paste(R.version$os, R.version$platform), ignore.case = TRUE)
+has_testlet_mml <- "fit_mfrm_testlet" %in% getNamespaceExports("mfrmr")
 
 # Run model fits after the Shiny callback returns. In webR, fitting inside
 # the nested render/observer stack can stop the entire session.
@@ -81,7 +82,7 @@ planner_roster_download <- function(session, id, get_designs) {
 label_with_tip <- function(label_txt, tip_txt) {
   tagList(
     span(label_txt),
-    tags$span(class = "help-tip", `data-tip` = tip_txt, "?")
+    tags$span(class = "help-tip", tabindex = "0", `aria-label` = tip_txt, `data-tip` = tip_txt, "?")
   )
 }
 
@@ -128,6 +129,7 @@ ui <- fluidPage(
     .planner-progress progress { display: block; width: 100%; margin: 5px 0 2px; accent-color: #0072b2; }
     .progress-time { font-variant-numeric: tabular-nums; }
     .action-bar { display: flex; gap: 10px; align-items: flex-end; flex-wrap: wrap; margin-top: 8px; }
+    #summaryKable, #preAuditTable { overflow-x: auto; }
     #summaryKable table { width: 100%; border-collapse: collapse; font-size: 13.2px; margin-bottom: 10px; }
     #summaryKable th, #summaryKable td { padding: 6px 8px; border-bottom: 1px solid #e2e8f0; }
     #summaryKable thead th { border-bottom: 2px solid #cbd5e1; background: #f8fafc; }
@@ -136,19 +138,79 @@ ui <- fluidPage(
     .top-header-bar h2 { margin: 0; font-size: 24px; }
     .docs-link { font-size: 13px; font-weight: 600; color: #0072B2; text-decoration: none; padding: 4px 10px; border: 1px solid #cbd5e1; border-radius: 5px; background: #ffffff; }
     .docs-link:hover { background: #f1f5f9; text-decoration: none; }
+    .active-pill {
+      display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px;
+      font-size: 11px; font-weight: 600; background: #fff0e6; color: #9a3400; vertical-align: middle;
+    }
+    .subtle-pill {
+      display: inline-block; margin-left: 6px; padding: 1px 7px; border-radius: 10px;
+      font-size: 11px; font-weight: 500; background: #eef2f6; color: #475569; vertical-align: middle;
+    }
+    .stage-pill {
+      display: inline-block; padding: 3px 9px; border-radius: 12px; font-size: 12px; font-weight: 600;
+      margin-bottom: 8px;
+    }
+    .stage-prereg { background: #eef5fb; color: #005a8d; border: 1px solid #bcd8f0; }
+    .stage-done { background: #dff5e8; color: #0b6b3a; border: 1px solid #a7e3c1; }
     .help-tip {
       display: inline-block; position: relative; margin-left: 5px;
       width: 16px; height: 16px; line-height: 15px; text-align: center;
       border-radius: 50%; background: #e2e8f0; color: #334155;
       font-size: 11px; font-weight: 700; cursor: help;
     }
-    .help-tip:hover::after {
+    .help-tip:hover::after, .help-tip:focus-visible::after {
       content: attr(data-tip);
       position: absolute; left: 22px; top: -6px; z-index: 9999;
       width: 260px; padding: 8px 10px; border-radius: 5px;
       background: #1e293b; color: #f8fafc; font-size: 12px; font-weight: 400;
       line-height: 1.38; text-align: left; box-shadow: 0 4px 12px rgba(0,0,0,0.18);
       pointer-events: none; white-space: normal;
+    }
+    .compact-row > div:last-child .help-tip:hover::after,
+    .compact-row > div:last-child .help-tip:focus-visible::after {
+      left: auto; right: 0; top: 22px;
+    }
+    .onboarding-panel {
+      background: #ffffff; border: 1px solid #cbd5e1; border-radius: 6px;
+      padding: 8px 12px; margin-bottom: 10px;
+    }
+    .onboarding-panel > summary {
+      font-size: 14px; font-weight: 700; color: #0f172a; margin: 2px 0;
+    }
+    .step-strip {
+      display: flex; gap: 8px; flex-wrap: wrap; margin: 8px 0;
+      font-size: 12.5px; color: #334155;
+    }
+    .step-chip {
+      background: #f1f5f9; border: 1px solid #e2e8f0; border-radius: 12px;
+      padding: 2px 9px; font-weight: 600;
+    }
+    .goal-grid {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 8px; margin: 8px 0 6px 0;
+    }
+    .goal-btn {
+      display: block; width: 100%; text-align: left; white-space: normal;
+      background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 6px;
+      padding: 8px 10px; line-height: 1.32; color: #0f172a; transition: background 0.12s, border-color 0.12s;
+    }
+    .goal-btn:hover, .goal-btn:focus-visible {
+      background: #eef5fb; border-color: #0072B2; color: #0f172a;
+    }
+    .goal-btn .goal-title { display: block; font-size: 13px; font-weight: 700; color: #005a8d; margin-bottom: 3px; }
+    .goal-btn .goal-desc { display: block; font-size: 11.8px; font-weight: 400; color: #475569; }
+    .glossary-box {
+      background: #f8fafc; border-top: 1px solid #e2e8f0; margin-top: 6px; padding-top: 4px; font-size: 12.3px; color: #334155;
+    }
+    .glossary-box > summary { font-size: 12.5px; font-weight: 600; color: #005a8d; }
+    .glossary-box ul { margin: 5px 0 2px 0; padding-left: 18px; }
+    .glossary-box li { margin-bottom: 3px; }
+    .next-step-bar {
+      background: #eef5fb; border-left: 4px solid #0072B2; border-radius: 0 4px 4px 0;
+      padding: 7px 11px; margin-bottom: 10px; font-size: 12.8px; color: #1e293b;
+    }
+    .next-step-done {
+      background: #eef9f3; border-left: 4px solid #009E73;
     }
   "))),
 
@@ -177,7 +239,9 @@ ui <- fluidPage(
           "Custom (manual settings)" = "custom",
           "Small Classroom Pilot (P = 20-40, R = 4, 3 criteria)" = "pilot",
           "University Writing Exam (P = 60-150, R = 8, Criterion x Task)" = "writing",
+          "Rater x Criterion Bias Screen (P = 60-180, R = 6, +0.50 shift)" = "bias_screen",
           "Two-Panel Cohort with Shared Anchors (P = 80-160, R = 10, k = 8)" = "anchor_cohort",
+          "Two-Panel Severity Equivalence & Review (P = 60, R = 6, CML)" = "panel_cml",
           "Halo & Rater-Dropout Stress Test (BN Scenario)" = "stress_bn"
         ),
         selected = "custom"
@@ -211,14 +275,27 @@ ui <- fluidPage(
         choices = c(
           "Balanced spiral rotation (m raters / examinee)" = "spiral",
           "Degree-balanced forest link (m raters / examinee)" = "balanced",
-          "Two panels linked by k shared anchor examinees" = "anchor",
+          "Two panels reallocating k shared examinees (fixed budget)" = "panel_share",
+          "Two panels linked by k shared anchor examinees (all raters)" = "anchor",
           "Fully crossed (all raters score all)" = "crossed"
         ),
         selected = "spiral"
       ),
       conditionalPanel(
-        condition = "input.topology == 'spiral' || input.topology == 'balanced' || input.topology == 'anchor'",
+        condition = "input.topology == 'spiral' || input.topology == 'balanced' || input.topology == 'anchor' || input.topology == 'panel_share'",
         sliderInput("raters_per_person", "Raters per examinee (m)", min = 1, max = 6, value = 2, step = 1)
+      ),
+      conditionalPanel(
+        condition = "input.topology == 'panel_share'",
+        sliderInput(
+          "share_range",
+          label_with_tip(
+            "Shared cross-panel examinees k (range)",
+            "Candidate counts of double-marked examinees split across Panel A and Panel B without adding total workload."
+          ),
+          min = 0, max = 150, value = c(3, 45), step = 1
+        ),
+        sliderInput("share_points", "Candidate k steps", min = 1, max = 6, value = 4, step = 1)
       ),
       conditionalPanel(
         condition = "input.topology == 'anchor'",
@@ -252,10 +329,10 @@ ui <- fluidPage(
         div(checkboxGroupInput(
           "methods",
           label_with_tip(
-            "Estimator (mfrmr 0.4.0)",
-            "MML integrates over the examinee distribution (avoids small-sample scale inflation); JML is traditional FACETS joint estimation; JML_jeffreys applies bias-reducing Jeffreys penalization."
+            "Estimator (mfrmr >= 0.4.0)",
+            "MML integrates over the examinee distribution; CML conditions on writer total scores (immune to cohort intake gaps); JML is joint estimation; JML_jeffreys applies Jeffreys bias reduction."
           ),
-          choices = c("MML", "JML", "JML_jeffreys"),
+          choices = c("MML", "JML", "CML", "JML_jeffreys"),
           selected = c("MML", "JML"), inline = TRUE
         )),
         div(radioButtons(
@@ -306,7 +383,7 @@ ui <- fluidPage(
       uiOutput("logitScaleHint"),
 
       tags$details(
-        tags$summary("4. Bayesian Network & Missingness Scenarios"),
+        tags$summary("4. Bayesian Network & Missingness Scenarios", uiOutput("bnActiveBadge", inline = TRUE)),
         sliderInput(
           "subskill_chain",
           label_with_tip(
@@ -336,7 +413,7 @@ ui <- fluidPage(
       ),
 
       tags$details(
-        tags$summary("5. Advanced (panel mode, replications, threads & SDs)"),
+        tags$summary("5. Advanced (panel mode, replications, threads & SDs)", uiOutput("advActiveBadge", inline = TRUE)),
         radioButtons(
           "rater_panel",
           label_with_tip(
@@ -364,16 +441,51 @@ ui <- fluidPage(
         ),
         div(
           class = "compact-row",
-          div(sliderInput("threads", "C++ threads", min = 1, max = if (is_webr) 1 else 8, value = if (is_webr) 1 else 2, step = 1)),
+          div(sliderInput("threads", "Parallel workers / threads", min = 1, max = if (is_webr) 1 else 8, value = if (is_webr) 1 else 2, step = 1)),
           div(selectInput("palette", "Color palette", choices = c("okabe_ito", "viridis", "monochrome"), selected = "okabe_ito"))
+        ),
+        div(
+          class = "compact-row",
+          div(numericInput("screen_top_k", "Analytical top-K funnel (0 = all)", value = 0, min = 0, max = 12, step = 1)),
+          div(selectInput(
+            "halo_se_mode", "Halo / LD estimation mode",
+            choices = c(
+              "Model covariance (default)" = "model",
+              "Cluster-adjusted SE (all methods)" = "cluster_adjusted",
+              "Super-item bundle (sum Criterion)" = "bundle_sum",
+              if (has_testlet_mml) c("Random-testlet MML (2D/3D quadrature)" = "testlet_mml")
+            ),
+            selected = "model", selectize = FALSE
+          ))
         )
       ),
 
+      checkboxInput("report_panel", "Plan a two-panel rater severity contrast (Panel B minus Panel A)", FALSE),
+      conditionalPanel(
+        "input.report_panel",
+        div(
+          class = "compact-row",
+          div(numericInput("panel_gap", "True gap D = B - A (logits)", 0.70, min = -2, max = 2, step = 0.05)),
+          div(numericInput("panel_tol", "Tolerance +/-delta (logits)", 0.30, min = 0.05, max = 1.50, step = 0.05))
+        ),
+        numericInput("cohort_gap", "Panel B writer ability shift (logits; 0 = one pool, >0 = NEAT)", 0.0, min = -2, max = 2, step = 0.10),
+        conditionalPanel(
+          "input.rater_panel == 'random'",
+          div(class = "workload-warn",
+              "Two-panel severity contrast (gap D) requires Fixed representative panel; switch Advanced \u2192 Rater panel generation from Random to Fixed to run or export.")
+        ),
+        uiOutput("panelScaleHint")
+      ),
       uiOutput("criterionOptions"),
       checkboxGroupInput("measurement_reports", "Additional results",
                          choices = c("Fair Average (common reference)" = "fair",
                                      "Separation, Infit and Outfit" = "fit",
                                      "Rater by criterion bias" = "bias")),
+      conditionalPanel(
+        "input.measurement_reports && input.measurement_reports.indexOf('fair') >= 0",
+        sliderInput("target_fair_rmse", "Max. Fair Average RMSE (rubric points; 0 = off)",
+                    min = 0, max = 0.60, value = 0, step = 0.05)
+      ),
       conditionalPanel("input.measurement_reports && input.measurement_reports.indexOf('bias') >= 0",
         div(class = "compact-row",
           div(selectInput("bias_rater", "Rater", choices = initial_bias_choices$bias_rater, selectize = FALSE)),
@@ -388,6 +500,71 @@ ui <- fluidPage(
 
     mainPanel(
       width = 8,
+      tags$details(
+        id = "onboardingGuide",
+        class = "onboarding-panel",
+        open = NA,
+        tags$summary("New to MFRM Planning? Start in 1 Click (3-Step Workflow)"),
+        div(
+          class = "step-strip",
+          span(class = "step-chip", "1. Pick a goal card (or adjust sidebar)"),
+          span(class = "step-chip", "2. Check instant network & workload"),
+          span(class = "step-chip", "3. Click Run Simulation on the left")
+        ),
+        p(
+          style = "margin: 4px 0 6px 0; font-size: 12.3px; color: #475569;",
+          tags$strong("Scope: "),
+          "Use ", tags$code("mfrmplanr"), " ", tags$em("before"),
+          " scoring to choose sample size and rater overlap. Once real scores are collected, fit and diagnose them in ",
+          tags$code("mfrmr"), "."
+        ),
+        div(
+          class = "goal-grid",
+          actionButton(
+            "goal_pilot",
+            tagList(
+              span(class = "goal-title", "1. Sample Size & Rater Load"),
+              span(class = "goal-desc", "Compare spiral double-marking across P = 20-40 examinees (MML & CML).")
+            ),
+            class = "goal-btn"
+          ),
+          actionButton(
+            "goal_panel",
+            tagList(
+              span(class = "goal-title", "2. Two-Panel / Human-AI Link"),
+              span(class = "goal-desc", "Find how many shared examinees k connect two panels under CML (+/-0.30 band).")
+            ),
+            class = "goal-btn"
+          ),
+          actionButton(
+            "goal_bias",
+            tagList(
+              span(class = "goal-title", "3. Rater x Criterion Bias Power"),
+              span(class = "goal-desc", "Check Holm-adjusted power to flag one harsh rater-criterion cell (+0.50 logit).")
+            ),
+            class = "goal-btn"
+          ),
+          actionButton(
+            "goal_stress",
+            tagList(
+              span(class = "goal-title", "4. Dropout & Halo Stress Test"),
+              span(class = "goal-desc", "Inspect Bayesian network fragility under rater absence and halo effects.")
+            ),
+            class = "goal-btn"
+          )
+        ),
+        tags$details(
+          class = "glossary-box",
+          tags$summary("Plain-English Glossary (Logits, Topologies, Estimators, Fiedler)"),
+          tags$ul(
+            tags$li(tags$strong("Logit: "), "Equal-interval measurement unit shared by examinee ability, rater severity, and criterion difficulty (~0.30 logits is roughly 0.25-0.35 rubric points near the center of a 5-point scale)."),
+            tags$li(tags$strong("Topology: "), tags$code("spiral"), " / ", tags$code("balanced"), " connect all raters in one shared ring; ", tags$code("panel_share"), " splits raters into two panels linked by k double-marked examinees at fixed rating budget; ", tags$code("anchor"), " has all raters score k common benchmark examinees."),
+            tags$li(tags$strong("Estimator: "), tags$code("MML"), " (recommended default for a single examinee cohort); ", tags$code("CML"), " (recommended when two panels score cohorts with different ability means); ", tags$code("JML_jeffreys"), " (bias-reduced joint scores); ", tags$code("JML"), " (unpenalized FACETS-style joint estimation; watch Scale Ratio in small samples)."),
+            tags$li(tags$strong("Key metrics: "), tags$code("Fiedler > 0"), " means all raters are connected (>= 0.30 = robust to a rater dropping out); ", tags$code("Person r^2"), " is squared correlation with true ability; ", tags$code("Scale Ratio ~ 1.00"), " confirms uninflated logit dispersion.")
+          )
+        )
+      ),
+      uiOutput("nextStepBanner"),
       tabsetPanel(
         id = "tabs",
         tabPanel(
@@ -402,6 +579,12 @@ ui <- fluidPage(
             " to evaluate actual Monte Carlo precision and update the Bayesian network."
           ),
           tableOutput("preAuditTable"),
+          tags$details(
+            class = "glossary-box",
+            style = "margin-bottom: 10px;",
+            tags$summary("Analytical Expected-Information SE & Power Screen (Fisher / Schur \u2014 instant, pre-MC)"),
+            div(style = "overflow-x:auto; margin-top:6px;", tableOutput("analyticalScreenTable"))
+          ),
           div(
             class = "action-bar",
             div(uiOutput("previewDesignUI")),
@@ -435,6 +618,7 @@ ui <- fluidPage(
           ),
           textOutput("populationSummary"),
           htmlOutput("summaryKable"),
+          uiOutput("panelSummary"),
           uiOutput("criterionSummary"),
           uiOutput("biasSummary"),
           br(),
@@ -460,22 +644,11 @@ ui <- fluidPage(
           plotlyOutput("tradeoffPlotly", height = "460px"),
           downloadButton("downloadPlot", "Download Publication PNG (300 dpi)", `data-planner-download` = "png"),
           hr(),
-          h4("Representative Replicate Diagnostic Wrapper (mfrmr 0.4.0)"),
+          h4("Representative Replicate Diagnostic Wrapper (mfrmr >= 0.4.0)"),
           div(
             class = "compact-row",
             div(uiOutput("repDesignUI")),
-            div(selectInput(
-              "rep_plot_type", "mfrmr plot type",
-              choices = c(
-                "Wright Map" = "wright",
-                "Rater Pathway (Infit MnSq vs Estimate)" = "raters",
-                "All-Facet Pathway" = "pathway",
-                "Step / Category Curves" = "steps",
-                "Fit Threshold Sensitivity" = "fit_sensitivity",
-                "Cut-Score Sensitivity" = "cut_sensitivity"
-              ),
-              selected = "wright"
-            ))
+            div(uiOutput("repPlotTypeUI"))
           ),
           plotlyOutput("repFitPlotly", height = "450px")
         ),
@@ -529,12 +702,31 @@ ui <- fluidPage(
         tabPanel(
           "Reproducible R Code",
           br(),
+          h4("1. Standalone Reproducible R Script"),
           p(
             style = "color:#475569; font-size:0.9em;",
             "Standalone script using 100% public ", tags$code("mfrmplanr"),
             " functions (suitable for OSF/Zenodo preregistrations, supplements, or high-replication batch runs)."
           ),
-          uiOutput("scriptExport")
+          uiOutput("scriptExport"),
+          hr(),
+          h4("2. Standardized ADEMP Simulation Protocol & Report (.md)"),
+          p(
+            style = "color:#475569; font-size:0.9em;",
+            "Structured Markdown following Morris et al. (2019), Siepe et al. (2024), and Schroeders & Gnambs (2025): ",
+            tags$strong("A"), "ims, ", tags$strong("D"), "ata-generating mechanisms, ",
+            tags$strong("E"), "stimands, ", tags$strong("M"), "ethods, and ", tags$strong("P"), "erformance measures."
+          ),
+          radioButtons(
+            "ademp_stage",
+            "ADEMP document stage",
+            choices = c(
+              "Auto (completed report after Run Simulation, else preregistration)" = "auto",
+              "Preregistration protocol (current sidebar settings)" = "prereg"
+            ),
+            selected = "auto", inline = TRUE
+          ),
+          uiOutput("adempExport")
         )
       )
     )
@@ -545,9 +737,15 @@ server <- function(input, output, session) {
   n_extra <- reactiveVal(1L)
   facet_override <- reactiveVal(NULL)
 
-  observeEvent(input$preset, {
-    pr <- input$preset
+  apply_preset_settings <- function(pr) {
     if (is.null(pr) || pr == "custom") return()
+    updateRadioButtons(session, "model", selected = "RSM")
+    updateRadioButtons(session, "rater_panel", selected = "fixed")
+    updateSliderInput(session, "workload_drift", value = 0)
+    updateCheckboxGroupInput(
+      session, "measurement_reports",
+      selected = if (identical(pr, "bias_screen")) "bias" else character(0)
+    )
     if (pr == "pilot") {
       n_extra(1L)
       facet_override(list(list(name = "Criterion", levels = 3L, sd = 0.30)))
@@ -557,8 +755,31 @@ server <- function(input, output, session) {
       updateSliderInput(session, "n_rater", value = 4)
       updateSelectInput(session, "topology", selected = "spiral")
       updateSliderInput(session, "raters_per_person", value = 2)
+      updateCheckboxGroupInput(session, "methods", selected = c("MML", "CML"))
+      updateCheckboxInput(session, "report_panel", value = FALSE)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.40)
       updateSliderInput(session, "target_rel", value = 0.75)
       updateSliderInput(session, "target_rater_rmse", value = 0.25)
+      updateSliderInput(session, "subskill_chain", value = 0)
+      updateSliderInput(session, "halo_sd", value = 0)
+      updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
+    } else if (pr == "bias_screen") {
+      n_extra(1L)
+      facet_override(list(list(name = "Criterion", levels = 4L, sd = 0.30)))
+      updateSliderInput(session, "p_range", value = c(60, 180))
+      updateSliderInput(session, "p_points", value = 3)
+      updateSliderInput(session, "n_cat", value = 5)
+      updateSliderInput(session, "n_rater", value = 6)
+      updateSelectInput(session, "topology", selected = "spiral")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateCheckboxGroupInput(session, "methods", selected = c("MML", "CML"))
+      updateNumericInput(session, "bias_shift", value = 0.50)
+      updateCheckboxInput(session, "report_panel", value = FALSE)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.35)
+      updateSliderInput(session, "target_rel", value = 0.80)
+      updateSliderInput(session, "target_rater_rmse", value = 0.20)
       updateSliderInput(session, "subskill_chain", value = 0)
       updateSliderInput(session, "halo_sd", value = 0)
       updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
@@ -574,6 +795,10 @@ server <- function(input, output, session) {
       updateSliderInput(session, "n_rater", value = 8)
       updateSelectInput(session, "topology", selected = "spiral")
       updateSliderInput(session, "raters_per_person", value = 2)
+      updateCheckboxGroupInput(session, "methods", selected = c("MML", "JML"))
+      updateCheckboxInput(session, "report_panel", value = FALSE)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.40)
       updateSliderInput(session, "target_rel", value = 0.85)
       updateSliderInput(session, "target_rater_rmse", value = 0.20)
       updateSliderInput(session, "subskill_chain", value = 0)
@@ -589,6 +814,32 @@ server <- function(input, output, session) {
       updateSelectInput(session, "topology", selected = "anchor")
       updateSliderInput(session, "raters_per_person", value = 2)
       updateSliderInput(session, "anchor_persons", value = 8)
+      updateCheckboxGroupInput(session, "methods", selected = c("MML", "JML"))
+      updateCheckboxInput(session, "report_panel", value = FALSE)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.40)
+      updateSliderInput(session, "target_rel", value = 0.80)
+      updateSliderInput(session, "target_rater_rmse", value = 0.20)
+      updateSliderInput(session, "subskill_chain", value = 0)
+      updateSliderInput(session, "halo_sd", value = 0)
+      updateCheckboxInput(session, "use_bn_missingness", value = FALSE)
+    } else if (pr == "panel_cml") {
+      n_extra(1L)
+      facet_override(list(list(name = "Criterion", levels = 4L, sd = 0.40)))
+      updateSliderInput(session, "p_range", value = c(60, 60))
+      updateSliderInput(session, "p_points", value = 1)
+      updateSliderInput(session, "n_cat", value = 5)
+      updateSliderInput(session, "n_rater", value = 6)
+      updateSelectInput(session, "topology", selected = "panel_share")
+      updateSliderInput(session, "raters_per_person", value = 2)
+      updateSliderInput(session, "share_range", max = 60, value = c(3, 45))
+      updateSliderInput(session, "share_points", value = 4)
+      updateCheckboxGroupInput(session, "methods", selected = "CML")
+      updateCheckboxInput(session, "report_panel", value = TRUE)
+      updateNumericInput(session, "panel_gap", value = 0.70)
+      updateNumericInput(session, "panel_tol", value = 0.30)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.20)
       updateSliderInput(session, "target_rel", value = 0.80)
       updateSliderInput(session, "target_rater_rmse", value = 0.20)
       updateSliderInput(session, "subskill_chain", value = 0)
@@ -603,11 +854,34 @@ server <- function(input, output, session) {
       updateSliderInput(session, "n_rater", value = 6)
       updateSelectInput(session, "topology", selected = "spiral")
       updateSliderInput(session, "raters_per_person", value = 2)
+      updateCheckboxGroupInput(session, "methods", selected = c("MML", "JML"))
+      updateCheckboxInput(session, "report_panel", value = FALSE)
+      updateNumericInput(session, "cohort_gap", value = 0.0)
+      updateSliderInput(session, "sd_rater", value = 0.40)
+      updateSliderInput(session, "target_rel", value = 0.80)
+      updateSliderInput(session, "target_rater_rmse", value = 0.20)
       updateSliderInput(session, "subskill_chain", value = 0.40)
       updateSliderInput(session, "halo_sd", value = 0.35)
       updateCheckboxInput(session, "use_bn_missingness", value = TRUE)
     }
+  }
+
+  observeEvent(input$preset, {
+    apply_preset_settings(input$preset)
   }, ignoreInit = TRUE)
+
+  apply_goal <- function(preset_id, tab_name = "Design Audit & BN Risk", preview_plot = NULL) {
+    apply_preset_settings(preset_id)
+    updateSelectInput(session, "preset", selected = preset_id)
+    updateTabsetPanel(session, "tabs", selected = tab_name)
+    if (!is.null(preview_plot)) {
+      updateSelectInput(session, "preview_plot_type", selected = preview_plot)
+    }
+  }
+  observeEvent(input$goal_pilot,  apply_goal("pilot",       "Design Audit & BN Risk",   "information"))
+  observeEvent(input$goal_panel,  apply_goal("panel_cml",   "Design Audit & BN Risk",   "assignment"))
+  observeEvent(input$goal_bias,   apply_goal("bias_screen", "Design Audit & BN Risk",   "workload"))
+  observeEvent(input$goal_stress, apply_goal("stress_bn",   "Bayesian Network Studio",  NULL))
 
   observeEvent(input$add_facet, {
     facet_override(NULL)
@@ -624,8 +898,12 @@ server <- function(input, output, session) {
   })
   observeEvent(input$p_range, {
     min_p <- min(input$p_range)
+    max_p <- max(input$p_range)
     cur_k <- input$anchor_persons %||% 6L
     updateSliderInput(session, "anchor_persons", max = min_p, value = min(cur_k, min_p))
+    cur_sr <- input$share_range %||% c(3L, 45L)
+    updateSliderInput(session, "share_range", max = max_p,
+                      value = c(min(cur_sr[1L], max_p), min(max(cur_sr[1L], cur_sr[2L]), max_p)))
   })
 
   output$logitScaleHint <- renderUI({
@@ -641,6 +919,26 @@ server <- function(input, output, session) {
         k_cat, r_tol, raw_equiv
       )
     )
+  })
+
+  output$bnActiveBadge <- renderUI({
+    sc <- input$subskill_chain %||% 0
+    hs <- input$halo_sd %||% 0
+    wd <- input$workload_drift %||% 0
+    bm <- isTRUE(input$use_bn_missingness)
+    if (sc > 0 || hs > 0 || abs(wd) > 0 || bm) {
+      tags$span(class = "active-pill", "BN active")
+    }
+  })
+
+  output$advActiveBadge <- renderUI({
+    rp <- input$rater_panel %||% "fixed"
+    n_rep <- input$reps %||% (if (is_webr) 15L else 20L)
+    if (identical(rp, "random")) {
+      tags$span(class = "active-pill", sprintf("Random panel | %d reps", n_rep))
+    } else {
+      tags$span(class = "subtle-pill", sprintf("Fixed | %d reps", n_rep))
+    }
   })
 
   output$extraFacetsUI <- renderUI({
@@ -701,12 +999,26 @@ server <- function(input, output, session) {
     mfrmplanr:::planner_p_candidates(input$p_range %||% c(30L, 90L), input$p_points %||% 3L)
   })
 
+  current_anchor_vals <- function(p_vals = current_p_vals()) {
+    tp <- input$topology %||% "spiral"
+    if (tp == "panel_share") {
+      mfrmplanr:::planner_share_candidates(
+        input$share_range %||% c(3L, 45L),
+        input$share_points %||% 4L,
+        max_p = max(p_vals)
+      )
+    } else {
+      input$anchor_persons %||% 6L
+    }
+  }
+
   # A nested reactive here can exhaust WebKit's stack during the first preview.
   planned_cells <- function(p_vals = current_p_vals(), facets = extra_facets_df()) {
     p <- as.double(p_vals)
     r <- input$n_rater %||% 6L
     k <- min(input$raters_per_person %||% 2L, r)
-    assignments <- switch(input$topology %||% "spiral",
+    tp <- input$topology %||% "spiral"
+    assignments <- switch(tp,
       crossed = p * r,
       anchor = {
         anchors <- pmin(input$anchor_persons %||% 6L, p)
@@ -716,22 +1028,61 @@ server <- function(input, output, session) {
         anchors * r + ceiling(remaining / 2) * min(k, panel1) +
           floor(remaining / 2) * min(k, panel2)
       },
+      panel_share = {
+        cb <- expand.grid(P = p, A = current_anchor_vals(p_vals), KEEP.OUT.ATTRS = FALSE)
+        cb$A <- pmin(cb$A, cb$P)
+        cb <- unique(cb)
+        cb$P * k
+      },
       p * k
     )
     assignments * prod(as.double(facets$levels))
   }
   limit_message <- "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use Reproducible R Code."
+  check_panel_share_feasibility <- function(p_vals, n_r, k_r, a_vals) {
+    n_r <- as.integer(n_r)
+    k_r <- min(as.integer(k_r), n_r)
+    if (n_r < 2L) return("Cross-panel sharing requires at least 2 raters.")
+    n1 <- floor(n_r / 2)
+    n2 <- n_r - n1
+    for (p_i in as.integer(p_vals)) {
+      for (a_raw in as.integer(a_vals)) {
+        a_i <- min(a_raw, p_i)
+        if (a_i > 0L && k_r < 2L) {
+          return("Cross-panel sharing (shared k >= 1) requires at least 2 raters per examinee.")
+        }
+        rem <- seq_len(p_i) > a_i
+        u1 <- sum(rem & (seq_len(p_i) %% 2L == 1L))
+        u2 <- sum(rem & (seq_len(p_i) %% 2L == 0L))
+        if ((u1 > 0L && k_r > n1) || (u2 > 0L && k_r > n2)) {
+          return(sprintf(
+            "Raters per examinee (%d) exceeds single-panel size (%d); reduce raters per examinee or set shared examinees equal to total examinees.",
+            k_r, if (u1 > 0L && k_r > n1) n1 else n2
+          ))
+        }
+      }
+    }
+    NULL
+  }
   current_comparison <- reactive({
     p_vals <- current_p_vals()
     facets <- extra_facets_df()
+    tp <- input$topology %||% "spiral"
+    n_r <- input$n_rater %||% 6L
+    k_r <- input$raters_per_person %||% 2L
+    a_vals <- current_anchor_vals(p_vals)
+    if (tp == "panel_share") {
+      ps_err <- check_panel_share_feasibility(p_vals, n_r, k_r, a_vals)
+      validate(need(is.null(ps_err), ps_err))
+    }
     sizes <- planned_cells(p_vals, facets)
     validate(need(max(sizes) <= 25000, limit_message))
     mfrmplanr:::planner_build_comparison(
       p_vals = p_vals,
-      n_rater = input$n_rater %||% 6L,
-      topology = input$topology %||% "spiral",
-      raters_per_examinee = input$raters_per_person %||% 2L,
-      anchor_examinees = input$anchor_persons %||% 6L,
+      n_rater = n_r,
+      topology = tp,
+      raters_per_examinee = k_r,
+      anchor_examinees = a_vals,
       extra_df = facets
     )
   })
@@ -783,14 +1134,126 @@ server <- function(input, output, session) {
   }, digits = 0)
   output$biasCSV <- downloadHandler("mfrmplanr_bias_comparison.csv",
     content = function(file) utils::write.csv(req(result()$bias_report), file, row.names = FALSE), contentType = "text/csv")
+  panel_active <- reactive({
+    isTRUE(input$report_panel) && (input$n_rater %||% 6L) >= 2L
+  })
+  output$panelScaleHint <- renderUI({
+    req(panel_active())
+    tol_v <- input$panel_tol %||% 0.30
+    gap_v <- input$panel_gap %||% 0.70
+    validate(
+      need(is.finite(tol_v) && tol_v >= 0, "Enter a nonnegative tolerance."),
+      need(is.finite(gap_v), "Enter a finite panel severity gap.")
+    )
+    pr <- current_params()
+    s_tol <- mfrmplanr:::planner_reporting_shift(pr, tol_v, input$mean_person %||% 0, input$sd_person %||% 1)
+    s_gap <- mfrmplanr:::planner_reporting_shift(pr, abs(gap_v), input$mean_person %||% 0, input$sd_person %||% 1)
+    div(
+      class = "scale-hint",
+      tags$strong("Reporting-score equivalence: "),
+      sprintf(
+        "On this %d-%d rubric total (%d cell%s), +/-%.2f logits equals +/-%.2f reporting points; |D| = %.2f equals %.2f points.",
+        s_tol$min_total, s_tol$max_total, s_tol$n_cells, if (s_tol$n_cells == 1L) "" else "s",
+        tol_v, abs(s_tol$shift_points), abs(gap_v), abs(s_gap$shift_points)
+      )
+    )
+  })
+  panel_report_df <- reactive({
+    sim <- req(result())$simulation
+    req(sim$contrast_intervals)
+    rows <- sim$contrast_intervals
+    if (!"Panel_B_minus_A" %in% rows$Contrast) return(NULL)
+    tol_v <- input$panel_tol %||% 0.30
+    validate(need(is.finite(tol_v) && tol_v >= 0, "Enter a nonnegative panel tolerance."))
+    sub <- summary(sim, type = "contrasts", tolerance = tol_v)
+    sub[sub$Contrast == "Panel_B_minus_A", , drop = FALSE]
+  })
+  output$panelSummary <- renderUI({
+    df <- panel_report_df()
+    if (is.null(df) || !nrow(df)) return(NULL)
+    tol_v <- df$Tolerance[1L]
+    c_vals <- df$PlanningConstantC[is.finite(df$PlanningConstantC)]
+    c_note <- if (length(c_vals)) {
+      c_med <- stats::median(c_vals)
+      eq_txt <- if (tol_v > 0) {
+        m_eq80 <- ceiling(((stats::qnorm(0.975) + stats::qnorm(0.90)) * c_med / tol_v)^2)
+        sprintf("analytic ~%d shared scripts for ~80%% equivalence at D = 0", m_eq80)
+      } else "equivalence requires tolerance > 0"
+      gap_abs <- abs(input$panel_gap %||% 0.70)
+      m_det_txt <- if (is.finite(gap_abs) && gap_abs > tol_v) {
+        sprintf("; ~%d shared scripts for ~80%% directional detection at |D| = %.2f",
+                ceiling(((stats::qnorm(0.975) + stats::qnorm(0.80)) * c_med / (gap_abs - tol_v))^2), gap_abs)
+      } else ""
+      sprintf(" Empirical c = SE * sqrt(Shared) ~ %.2f (%s%s).", c_med, eq_txt, m_det_txt)
+    } else ""
+    sim_bn <- result()$simulation$settings$bn_model
+    dep_active <- !is.null(sim_bn) && ((sim_bn$spec$halo_sd %||% 0) > 0 || !is.null(sim_bn$spec$edges))
+    tagList(
+      h4("Two-panel rater severity contrast (three-zone rule)"),
+      p(sprintf(
+        "95%% Wald CI compared against [%.2f, +%.2f] logits: CI > +%.2f = B stricter; CI < -%.2f = A stricter; CI inside +/-%.2f = practical equivalence; otherwise Hold. Rates use all planned replications.%s",
+        -tol_v, tol_v, tol_v, tol_v, tol_v, c_note
+      )),
+      if (dep_active)
+        p(style = "color:#9a3400;",
+          "Note: Within-reading halo or subskill dependence violates criterion-level local independence and narrows model SEs; check '95% CI cov.' below."),
+      plotlyOutput("panelPlotly", height = "390px"),
+      div(style = "overflow-x:auto", tableOutput("panelTable")),
+      downloadButton("panelCSV", "Panel contrast summary (.csv)", `data-planner-download` = "csv")
+    )
+  })
+  output$panelPlotly <- renderPlotly({
+    sim <- req(result())$simulation
+    req(sim$contrast_intervals)
+    req("Panel_B_minus_A" %in% sim$contrast_intervals$Contrast)
+    tol_v <- input$panel_tol %||% 0.30
+    validate(need(is.finite(tol_v) && tol_v >= 0, "Enter a nonnegative panel tolerance."))
+    planner_plot(
+      plot,
+      sim,
+      type = "contrasts",
+      contrast = "Panel_B_minus_A",
+      tolerance = tol_v,
+      palette = input$palette %||% "okabe_ito",
+      interactive = TRUE
+    )
+  })
+  output$panelTable <- renderTable({
+    x <- req(panel_report_df())
+    pct <- function(r) sprintf("%.1f%%", 100 * r)
+    data.frame(
+      Design = x$Design,
+      Shared = ifelse(is.finite(x$SharedPersons), sprintf("%.0f", x$SharedPersons), "\u2014"),
+      `Provided / planned` = paste(x$Provided, x$Planned, sep = "/"),
+      `Median SE` = x$MedianSE,
+      `c = SE*sqrt(m)` = x$PlanningConstantC,
+      `95% CI cov.` = ifelse(is.finite(x$ConditionalCoverage), pct(x$ConditionalCoverage), "\u2014"),
+      `B stricter` = pct(x$PositiveRate),
+      `A stricter` = pct(x$NegativeRate),
+      Equivalent = pct(x$EquivalenceRate),
+      Hold = pct(x$HoldRate),
+      `Type S` = pct(x$TypeSRate),
+      check.names = FALSE
+    )
+  }, digits = 3, na = "\u2014")
+  output$panelCSV <- downloadHandler("mfrmplanr_panel_contrasts.csv",
+    content = function(file) utils::write.csv(req(panel_report_df()), file, row.names = FALSE), contentType = "text/csv")
+
   output$criterionOptions <- renderUI({
     ids <- criterion_levels()
     if (!length(ids)) return(NULL)
-    tagList(checkboxInput("report_criterion","Plan a criterion difficulty contrast",FALSE),
+    cur_chk <- isTRUE(isolate(input$report_criterion))
+    cur_c1 <- isolate(input$criterion_first)
+    if (length(cur_c1) != 1L || !cur_c1 %in% ids) cur_c1 <- ids[1L]
+    cur_c2 <- isolate(input$criterion_second)
+    if (length(cur_c2) != 1L || !cur_c2 %in% ids) cur_c2 <- ids[min(2L, length(ids))]
+    cur_gl <- isolate(input$criterion_goal)
+    if (length(cur_gl) != 1L || !is.finite(cur_gl) || cur_gl < 0) cur_gl <- 0.2
+    tagList(checkboxInput("report_criterion","Plan a criterion difficulty contrast", cur_chk),
       conditionalPanel("input.report_criterion",
-        selectInput("criterion_first","First criterion",ids,selected=ids[1L]),
-        selectInput("criterion_second","Subtract criterion",ids,selected=ids[2L]),
-        numericInput("criterion_goal","Target interval half-width (logits)",.2,min=0,step=.05)))
+        selectInput("criterion_first","First criterion",ids,selected=cur_c1),
+        selectInput("criterion_second","Subtract criterion",ids,selected=cur_c2),
+        numericInput("criterion_goal","Target interval half-width (logits)",cur_gl,min=0,step=.05)))
   })
   criterion_pair <- reactive({
     ids <- criterion_levels()
@@ -802,25 +1265,49 @@ server <- function(input, output, session) {
   output$criterionSummary <- renderUI({
     sim <- req(result())$simulation
     if (is.null(sim$contrast_intervals)) return(NULL)
+    if (!any(sim$contrast_intervals$Contrast != "Panel_B_minus_A")) return(NULL)
     tagList(h4("Criterion contrast precision"),tableOutput("criterionIntervals"),
             tableOutput("criterionAttainment"))
   })
   output$criterionIntervals <- renderTable({
     sim <- req(result())$simulation
     req(sim$contrast_intervals)
-    summary(sim,type="contrasts")[c("Design","Contrast","Planned","Converged","Provided","Covered",
+    tb <- summary(sim,type="contrasts")
+    tb <- tb[tb$Contrast != "Panel_B_minus_A", , drop = FALSE]
+    tb[c("Design","Contrast","Planned","Converged","Provided","Covered",
       "ConditionalCoverage","ProvidedAndCoveredRate","Bias","MeanHalfWidth")]
   }, digits=3)
   output$criterionAttainment <- renderTable({
     sim <- req(result())$simulation
     req(sim$contrast_intervals)
-    summary(sim,type="precision",metric="contrast_half_width",targets=input$criterion_goal %||% .2)
+    goal <- input$criterion_goal %||% .2
+    validate(need(is.finite(goal) && goal >= 0, "Enter a nonnegative target half-width."))
+    tb <- summary(sim,type="precision",metric="contrast_half_width",targets=goal)
+    tb[tb$Target != "Panel_B_minus_A", , drop = FALSE]
   }, digits=3)
+
+  valid_seed <- function() {
+    s <- input$seed %||% 2026L
+    validate(need(mfrmplanr:::whole_number(s) && s >= 0 && s <= .Machine$integer.max,
+                  "Enter a nonnegative integer seed."))
+    as.integer(s)
+  }
 
   current_params <- reactive({
     comp <- current_comparison()
     ef <- extra_facets_df()
     f_sds <- if (nrow(ef) > 0L) stats::setNames(ef$sd, ef$name) else NULL
+    p_act <- panel_active()
+    if (p_act) {
+      validate(
+        need(!identical(input$rater_panel %||% "fixed", "random"),
+             "Two-panel severity contrast requires Fixed representative panel; switch Rater panel generation to Fixed."),
+        need(is.finite(input$panel_gap %||% 0.70), "Enter a finite panel severity gap."),
+        need(is.finite(input$panel_tol %||% 0.30) && (input$panel_tol %||% 0.30) >= 0,
+             "Enter a nonnegative panel tolerance."),
+        need(is.finite(input$cohort_gap %||% 0), "Enter a finite Panel B writer ability shift.")
+      )
+    }
     make_planning_parameters(
       comparison = comp,
       n_cat = input$n_cat %||% 5L,
@@ -828,12 +1315,16 @@ server <- function(input, output, session) {
       step_facet = selected_step_facet(c(ef$name, "Rater")),
       rater_sd = input$sd_rater %||% 0.40,
       facet_sds = f_sds,
-      seed = input$seed %||% 2026L
+      seed = valid_seed(),
+      panel_gap = if (p_act) (input$panel_gap %||% 0.70) else NULL,
+      cohort_gap = if (p_act) (input$cohort_gap %||% 0) else 0,
+      ability_mean = input$mean_person %||% 0
     )
   })
 
   output$workloadPreview <- renderUI({
-    sizes <- planned_cells()
+    p_vals <- current_p_vals()
+    sizes <- planned_cells(p_vals)
     ef <- extra_facets_df()
     fac_chain <- paste(c("Person", "Rater", ef$name), collapse = " x ")
     tot_rng <- range(sizes)
@@ -843,13 +1334,16 @@ server <- function(input, output, session) {
     over <- max(sizes) > 25000
     cls <- if (over) "workload-warn" else "workload-box"
     warn_line <- if (over) tags$div(tags$strong(limit_message))
+    sh_txt <- if (identical(input$topology %||% "spiral", "panel_share")) {
+      sprintf(", shared k = {%s}", paste(current_anchor_vals(p_vals), collapse = ", "))
+    } else ""
 
     div(
       class = cls,
       tags$strong(sprintf("%d-facet design (%s)", 2L + nrow(ef), fac_chain)),
       tags$br(),
-      sprintf("Candidates P = {%s} | %s ratings (%s / rater)",
-              paste(current_p_vals(), collapse = ", "), tot_txt, rat_txt),
+      sprintf("Candidates P = {%s}%s | %s ratings (%s / rater)",
+              paste(p_vals, collapse = ", "), sh_txt, tot_txt, rat_txt),
       warn_line
     )
   })
@@ -919,13 +1413,56 @@ server <- function(input, output, session) {
     }
   })
 
+  output$analyticalScreenTable <- renderTable({
+    validate(need(length(input$methods) > 0L, "Select at least one estimator to compute analytical Fisher/Schur SEs."))
+    comp <- current_comparison()
+    pr <- current_params()
+    k_top <- input$screen_top_k %||% 0L
+    sc <- screen_candidate_designs(
+      comparison = comp,
+      params = pr,
+      ability_sd = input$sd_person %||% 1.0,
+      method = input$methods,
+      criterion_contrasts = mfrmplanr:::planner_criterion_weights(criterion_pair()),
+      contrast_tolerance = if (panel_active()) (input$panel_tol %||% 0.30) else NULL,
+      bias_target = selected_bias(),
+      min_usable_rate = 0.90,
+      min_person_r2 = input$target_rel %||% 0.80,
+      max_rater_rmse = input$target_rater_rmse %||% 0.20,
+      top_k = if (is.finite(k_top) && k_top >= 1L) as.integer(k_top) else NULL
+    )$table
+    out <- data.frame(
+      Design = sc$Design,
+      Cells = sc$RatingCells,
+      `Exp. Usable` = sprintf("%.1f%%", 100 * sc$AnalyticalUsableRate),
+      `Exp. Person r2` = sc$AnalyticalPersonR2,
+      `Exp. Rater RMSE` = sc$AnalyticalRaterRMSE,
+      check.names = FALSE
+    )
+    if (any(is.finite(sc$AnalyticalContrastSE))) out$`Contrast SE` <- sc$AnalyticalContrastSE
+    if (any(is.finite(sc$AnalyticalEquivalenceRate))) {
+      out$`Equiv. Prob.` <- ifelse(is.finite(sc$AnalyticalEquivalenceRate),
+                                   sprintf("%.1f%%", 100 * sc$AnalyticalEquivalenceRate), "\u2014")
+    }
+    if (any(is.finite(sc$AnalyticalBiasPower))) {
+      out$`Bias Power` <- ifelse(is.finite(sc$AnalyticalBiasPower),
+                                 sprintf("%.1f%%", 100 * sc$AnalyticalBiasPower), "\u2014")
+    }
+    out$`MC Funnel` <- ifelse(sc$SelectedForMC, "Selected", "Screened out")
+    out$Status <- sc$ScreenDecision
+    out
+  }, digits = 3, na = "\u2014")
+
   result <- reactiveVal(NULL)
   sim_res <- reactive({
     res <- req(result())
     t_rel <- input$target_rel %||% 0.80
     t_rrmse <- input$target_rater_rmse %||% 0.20
+    t_fair <- if ("fair" %in% input$measurement_reports && isTRUE((input$target_fair_rmse %||% 0) > 0)) {
+      input$target_fair_rmse
+    } else NULL
     res$ranking <- summary(res$simulation, type = "ranking", min_usable_rate = 0.90,
-                           min_person_r2 = t_rel, max_rater_rmse = t_rrmse)
+                           min_person_r2 = t_rel, max_rater_rmse = t_rrmse, max_fair_rmse = t_fair)
     res$bn_post <- fit_bn_from_simulation(res$simulation, min_person_r2 = t_rel,
                                           max_rater_rmse = t_rrmse)
     res
@@ -960,9 +1497,22 @@ server <- function(input, output, session) {
       updateActionButton(session, "run_btn", label = "Run Simulation", disabled = FALSE)
     }
     tryCatch({
+      if (panel_active() && identical(input$rater_panel %||% "fixed", "random")) {
+        stop("Two-panel severity contrast requires Fixed representative panel; switch Rater panel generation to Fixed.", call. = FALSE)
+      }
+      if (identical(input$topology %||% "spiral", "panel_share")) {
+        ps_err <- check_panel_share_feasibility(
+          current_p_vals(), input$n_rater %||% 6L,
+          input$raters_per_person %||% 2L, current_anchor_vals()
+        )
+        if (!is.null(ps_err)) stop(ps_err, call. = FALSE)
+      }
       if (max(planned_cells()) > 25000) stop(limit_message, call. = FALSE)
       comp <- current_comparison()
       if (!length(input$methods)) stop("Select at least one estimator.", call. = FALSE)
+      if (identical(input$halo_se_mode, "testlet_mml") && !("MML" %in% input$methods)) {
+        stop("Random-testlet MML requires 'MML' among the selected estimators.", call. = FALSE)
+      }
       pr <- current_params()
       bn_gen <- mfrmplanr:::planner_make_bn_generator(
         comp,
@@ -980,10 +1530,11 @@ server <- function(input, output, session) {
         criterion_difficulty = pr$criterion_difficulty,
         facet_effects = pr$facet_effects,
         step_facet = pr$step_facet,
+        rater_contrasts = pr$panel_contrast,
         criterion_contrasts = mfrmplanr:::planner_criterion_weights(criterion_pair()),
         nsim = as.integer(input$reps %||% 20L),
         progress = progress_for("run_btn"),
-        ability_mean = input$mean_person %||% 0,
+        ability_mean = pr$ability_mean %||% (input$mean_person %||% 0),
         mml_fixed_sd = assumed_sd(),
         ability_sd = input$sd_person %||% 1.0,
         rating_min = pr$rating_min,
@@ -991,13 +1542,16 @@ server <- function(input, output, session) {
         model = input$model %||% "RSM",
         method = input$methods,
         rater_panel = input$rater_panel %||% "fixed",
-        seed = as.integer(input$seed %||% 2026L),
+        seed = valid_seed(),
         bias_target = selected_bias(),
         reference_plan = if ("fair" %in% input$measurement_reports) "equal_common",
         keep_diagnostics = "fit" %in% input$measurement_reports,
         keep_scores = TRUE,
         bn_model = bn_gen,
-        bn_risk = bn_rsk
+        bn_risk = bn_rsk,
+        se_type = if (identical(input$halo_se_mode %||% "model", "cluster_adjusted")) "cluster_adjusted" else "model",
+        halo_remedy = if ((input$halo_se_mode %||% "model") %in% c("bundle_sum", "testlet_mml")) input$halo_se_mode else "none",
+        screen_top_k = if (isTRUE((input$screen_top_k %||% 0) >= 1)) as.integer(input$screen_top_k) else NULL
       )
       if ("MML" %in% args$method) args$mml_population <- input$mml_population %||% "estimate"
 
@@ -1048,7 +1602,7 @@ server <- function(input, output, session) {
       args <- list(studies=data.frame(persons=rep(input$meta_n,k),raters=input$meta_raters,
         raters_per_response=input$meta_depth),nsim=input$meta_reps,ipd_studies=input$meta_ipd,
         selection=input$meta_selection,mu=input$meta_mu,tau=input$meta_tau,
-        target_half_width=input$meta_goal,seed=input$seed %||% 2026L, progress=progress_for("meta_run"))
+        target_half_width=input$meta_goal,seed=valid_seed(), progress=progress_for("meta_run"))
       meta_running(TRUE)
       meta_status("Fitting independent studies and comparing AD and IPD…")
       updateActionButton(session,"meta_run",label="Running…",disabled=TRUE)
@@ -1076,13 +1630,42 @@ server <- function(input, output, session) {
     filename = "meta-design.rds", contentType = "application/octet-stream",
     content = function(file) saveRDS(req(meta_result()), file)
   )
+  output$nextStepBanner <- renderUI({
+    if (!length(input$methods)) {
+      return(div(
+        class = "workload-warn",
+        tags$strong("Next step: "),
+        "Select at least one ", tags$strong("Estimator"), " (e.g., MML or CML) in Section 3 on the left to enable simulation and R script export."
+      ))
+    }
+    if (is.null(result())) {
+      return(div(
+        class = "next-step-bar",
+        tags$strong("Next step: "),
+        "Verify candidate workloads and connectivity (", tags$code("Fiedler > 0"), ") in ",
+        tags$strong("Design Audit & BN Risk"), ", then click ",
+        tags$strong("Run Simulation"),
+        " at the bottom of the left sidebar (or export a preregistration protocol under ",
+        tags$strong("Reproducible R Code"), ")."
+      ))
+    }
+    div(
+      class = "next-step-bar next-step-done",
+      tags$strong("Simulation complete \u2014 Next steps: "),
+      "Compare ", tags$strong("Pass / Borderline"), " tiers in ", tags$strong("Decision Summary"),
+      ", inspect precision curves in ", tags$strong("Trade-off & mfrmr Diagnostics"),
+      ", or download your assignment roster (", tags$code(".csv"), "), R script, and completed ",
+      tags$strong("ADEMP"), " report in ", tags$strong("Reproducible R Code"), "."
+    )
+  })
+
   output$decisionBanner <- renderUI({
     if (input$run_btn == 0L) {
       return(div(
         class = "workload-box",
         "Inspect instant connectivity & Bayesian risk under ", tags$strong("Design Audit & BN Risk"),
         ", or click ", tags$strong("Run Simulation"),
-        " to evaluate Monte Carlo recovery via mfrmr 0.4.0."
+        " to evaluate Monte Carlo recovery via mfrmr (>= 0.4.0)."
       ))
     }
     res <- sim_res()
@@ -1131,8 +1714,14 @@ server <- function(input, output, session) {
       estimate_sd = "mean fixed at zero, SD estimated",
       estimate_mean = sprintf("mean estimated, SD fixed at %g", settings$mml_fixed_sd),
       sprintf("mean fixed at zero, SD fixed at %g", settings$mml_fixed_sd))
-    sprintf("Generated ability: normal, mean %g, SD %g. Fitted MML population: %s.",
-            settings$ability_mean, settings$ability_sd, assumption)
+    has_shift <- length(settings$ability_mean) > 1L && diff(range(settings$ability_mean)) > 1e-9
+    neat_note <- if (has_shift) {
+      " Single-population MML pools unequal cohorts into one normal prior and can confound writer ability shifts with panel severity; compare against CML."
+    } else ""
+    sprintf("Generated ability: normal, mean %s, SD %g. Fitted MML population: %s.%s",
+            if (length(settings$ability_mean) == 1L) sprintf("%g", settings$ability_mean) else
+              sprintf("[%g, %g] (cohort shift)", min(settings$ability_mean), max(settings$ability_mean)),
+            settings$ability_sd, assumption, neat_note)
   })
 
   output$measurementReports <- renderUI({
@@ -1156,10 +1745,20 @@ server <- function(input, output, session) {
         selectInput("fit_basis", "Infit and Outfit basis",
                     choices = c("Plug-in" = "plugin", "Posterior-integrated (MML)" = "posterior"),
                     selectize = FALSE),
+        if (!("MML" %in% sim$settings$method))
+          conditionalPanel(
+            "input.fit_basis == 'posterior'",
+            p(style = "color:#9a3400;", "Posterior-integrated fit requires MML; select Plug-in for CML or JML calibrations.")
+          ),
         p("Person separation describes distinguishable ability differences. Rater separation describes distinguishable severity differences. Model uses model SEs, and Real uses misfit-adjusted SEs."),
         p("Separation is summarized per replicate. Fit means average levels within replicate. Outside counts use finite level values below 0.70 or above 1.30 in inference-ready fits."),
         div(style = "overflow-x:auto", tableOutput("diagnosticTable")),
-        downloadButton("diagnosticCSV", "All facets and both fit bases (.csv)", `data-planner-download` = "csv")),
+        downloadButton("diagnosticCSV", "All facets and both fit bases (.csv)", `data-planner-download` = "csv"),
+        selectInput("screen_rater", "Rater screening across ranges",
+          choices = c("Any rater" = "", unique(diagnostics$measures$Level[diagnostics$measures$Facet == "Rater"])),
+          selectize = FALSE),
+        div(style = "overflow-x:auto", tableOutput("screenTable")),
+        downloadButton("screenCSV", "Rater screening by direction (.csv)", `data-planner-download` = "csv")),
       p(downloadButton("measurementRDS", "Full simulation and level results (.rds)", `data-planner-download` = "rds"))
     )
   })
@@ -1169,6 +1768,23 @@ server <- function(input, output, session) {
     basis <- input$fit_basis %||% "plugin"
     x[is.na(x$LowerLimit) | x$Basis == basis, , drop = FALSE]
   }
+  screen_report <- reactive({
+    sim <- req(result()$simulation)
+    req(sim$diagnostics)
+    target <- input$screen_rater %||% ""
+    valid <- with(sim$diagnostics$measures, Level[Facet == "Rater"])
+    summary(sim, type = "fit_screen", rater = if (target %in% valid) target,
+            fit_basis = input$fit_basis %||% "plugin", mnsq_range = list(c(.7, 1.3), c(.5, 1.5)))
+  })
+  output$screenTable <- renderTable({
+    x <- subset(screen_report(), Metric == "Either" & Direction == "outside")
+    data.frame(Design = x$Design, Rater = ifelse(is.na(x$Rater), "Any rater", x$Rater),
+      Scheduled = x$TargetScheduled, Range = sprintf("%.2f to %.2f", x$LowerLimit, x$UpperLimit),
+      `Flagged / evaluable` = paste(x$Flagged, x$Evaluable, sep = "/"),
+      Planned = x$Planned, `Flagged fraction` = x$ConditionalRate, MCSE = x$MCSE, check.names = FALSE)
+  }, digits = 3, na = "—")
+  output$screenCSV <- downloadHandler("mfrmplanr_rater_screen.csv",
+    content = function(file) utils::write.csv(screen_report(), file, row.names = FALSE), contentType = "text/csv")
   output$fairTable <- renderTable({
     x <- fair_report()
     data.frame(Design = x$Design, `Complete / planned` = paste(x$CompleteReplicates, x$PlannedReplicates, sep = "/"),
@@ -1264,13 +1880,30 @@ server <- function(input, output, session) {
     selectInput("rep_design", "Simulated candidate", choices = choices, selected = first$Design[1L])
   })
 
+  rep_plot_choices <- reactive({
+    sim <- sim_res()$simulation
+    method <- sim$conditions$Method[match(input$rep_design, sim$conditions$Design)]
+    if (identical(sim$settings$halo_remedy, "testlet_mml") && isTRUE(method == "MML"))
+      return(c("Wright Map" = "wright", "Person Estimates" = "persons"))
+    c("Wright Map" = "wright", "Rater Pathway (Infit MnSq vs Estimate)" = "raters",
+      "All-Facet Pathway" = "pathway", "Step / Category Curves" = "steps",
+      "Fit Threshold Sensitivity" = "fit_sensitivity", "Cut-Score Sensitivity" = "cut_sensitivity")
+  })
+  output$repPlotTypeUI <- renderUI({
+    req(input$rep_design)
+    choices <- rep_plot_choices()
+    previous <- isolate(input$rep_plot_type)
+    selectInput("rep_plot_type", "mfrmr plot type", choices = choices,
+                selected = if (length(previous) && previous %in% choices) previous else "wright")
+  })
+
   output$repFitPlotly <- renderPlotly({
     req(input$run_btn > 0L)
     sim <- sim_res()$simulation
     runs <- sim$replicates
     dsn <- input$rep_design
     chosen <- which(runs$Attempted & runs$Design %in% dsn)[1L]
-    req(!is.na(chosen))
+    req(!is.na(chosen), input$rep_plot_type %in% rep_plot_choices())
     planner_plot(plot_representative_fit,
       sim,
       design = runs$Design[chosen],
@@ -1358,13 +1991,41 @@ server <- function(input, output, session) {
   # exhaust webR's WebKit stack when a facet slider changes.
   code_text <- function() {
     validate(need(length(input$methods) > 0L, "Select at least one estimator."))
+    p_vals <- current_p_vals()
+    tp <- input$topology %||% "spiral"
+    if (tp == "panel_share") {
+      ps_err <- check_panel_share_feasibility(
+        p_vals, input$n_rater %||% 6L,
+        input$raters_per_person %||% 2L, current_anchor_vals(p_vals)
+      )
+      validate(need(is.null(ps_err), ps_err))
+    }
     ef <- extra_facets_df()
+    p_act <- panel_active()
+    if (p_act) {
+      validate(
+        need(!identical(input$rater_panel %||% "fixed", "random"),
+             "Two-panel severity contrast requires Fixed representative panel; switch Rater panel generation to Fixed."),
+        need(is.finite(input$panel_gap %||% 0.70), "Enter a finite panel severity gap."),
+        need(is.finite(input$panel_tol %||% 0.30) && (input$panel_tol %||% 0.30) >= 0,
+             "Enter a nonnegative panel tolerance."),
+        need(is.finite(input$cohort_gap %||% 0), "Enter a finite Panel B writer ability shift.")
+      )
+    }
+    crit_pr <- criterion_pair()
+    if (length(crit_pr)) {
+      validate(need(is.finite(input$criterion_goal %||% .2) && (input$criterion_goal %||% .2) >= 0,
+                    "Enter a nonnegative target half-width."))
+    }
+    if (identical(input$halo_se_mode, "testlet_mml")) {
+      validate(need("MML" %in% input$methods, "Random-testlet MML requires 'MML' among the selected estimators."))
+    }
     mfrmplanr:::planner_generate_code(
-      p_vals = current_p_vals(),
+      p_vals = p_vals,
       n_rater = input$n_rater %||% 6L,
       topology = input$topology %||% "spiral",
       raters_per_examinee = input$raters_per_person %||% 2L,
-      anchor_examinees = input$anchor_persons %||% 6L,
+      anchor_examinees = current_anchor_vals(p_vals),
       extra_df = ef,
       n_cat = input$n_cat %||% 5L,
       methods = input$methods,
@@ -1384,8 +2045,16 @@ server <- function(input, output, session) {
       workload_drift = input$workload_drift %||% 0,
       use_bn_missingness = isTRUE(input$use_bn_missingness),
       bias_target = selected_bias(), measurement_reports = input$measurement_reports, fit_basis = input$fit_basis %||% "plugin",
-      criterion_pair = criterion_pair(), contrast_half_width = input$criterion_goal %||% .2,
-      seed = input$seed %||% 2026L
+      screen_rater = input$screen_rater,
+      criterion_pair = crit_pr, contrast_half_width = input$criterion_goal %||% .2,
+      panel_gap = if (p_act) (input$panel_gap %||% 0.70) else NULL,
+      panel_tol = input$panel_tol %||% 0.30,
+      cohort_gap = if (p_act) (input$cohort_gap %||% 0) else 0,
+      screen_top_k = if (isTRUE((input$screen_top_k %||% 0) >= 1)) as.integer(input$screen_top_k) else NULL,
+      se_type = if (identical(input$halo_se_mode %||% "model", "cluster_adjusted")) "cluster_adjusted" else "model",
+      halo_remedy = if ((input$halo_se_mode %||% "model") %in% c("bundle_sum", "testlet_mml")) input$halo_se_mode else "none",
+      target_fair_rmse = if ("fair" %in% input$measurement_reports && isTRUE((input$target_fair_rmse %||% 0) > 0)) input$target_fair_rmse else NULL,
+      seed = valid_seed()
     )
   }
 
@@ -1396,9 +2065,102 @@ server <- function(input, output, session) {
     href <- paste0("data:text/plain;charset=utf-8,",
                    utils::URLencode(script, reserved = TRUE, repeated = TRUE))
     tagList(
-      tags$pre(code, id = "codeBlock"),
-      tags$a(id = "downloadCode", class = "btn btn-default", href = href,
-             download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+      div(
+        class = "action-bar", style = "margin-bottom: 8px;",
+        tags$button(id = "copyCode", type = "button", class = "btn btn-default",
+                    `data-copy-target` = "codeBlock", "Copy Script"),
+        tags$a(id = "downloadCode", class = "btn btn-default", href = href,
+               download = "run_mfrmplanr_design.R", icon("download"), "Download Script (.R)")
+      ),
+      tags$pre(code, id = "codeBlock")
+    )
+  })
+
+  ademp_bundle <- reactive({
+    t_list <- list(
+      min_usable_rate = 0.90,
+      min_person_r2 = input$target_rel %||% 0.80,
+      max_person_rmse = NULL,
+      max_rater_rmse = input$target_rater_rmse %||% 0.20,
+      max_fair_rmse = NULL
+    )
+    use_completed <- !identical(input$ademp_stage %||% "auto", "prereg") && !is.null(result())
+    if (use_completed) {
+      sim <- result()$simulation
+      tol_use <- if (!is.null(sim$contrast_intervals) && "Panel_B_minus_A" %in% sim$contrast_intervals$Contrast) {
+        val <- input$panel_tol %||% 0.30
+        if (is.finite(val) && val >= 0) val else 0.30
+      } else NULL
+      md <- as.character(format_ademp_report(sim, panel_tolerance = tol_use, targets = t_list))
+      return(list(md = md, completed = TRUE, reps = sim$settings$nsim))
+    }
+    validate(need(length(input$methods) > 0L, "Select at least one estimator."))
+    comp <- current_comparison()
+    pr <- current_params()
+    p_act <- panel_active()
+    crit_pr <- criterion_pair()
+    if (length(crit_pr)) {
+      validate(need(is.finite(input$criterion_goal %||% .2) && (input$criterion_goal %||% .2) >= 0,
+                    "Enter a nonnegative target half-width."))
+    }
+    if (identical(input$halo_se_mode, "testlet_mml")) {
+      validate(need("MML" %in% input$methods, "Random-testlet MML requires 'MML' among the selected estimators."))
+    }
+    bn_gen <- mfrmplanr:::planner_make_bn_generator(
+      comp,
+      subskill_chain_weight = input$subskill_chain %||% 0,
+      halo_sd = input$halo_sd %||% 0,
+      workload_drift = input$workload_drift %||% 0,
+      include_baseline_dag = FALSE
+    )
+    bn_rsk <- if (isTRUE(input$use_bn_missingness)) bn_operational_risk() else NULL
+    md <- as.character(format_ademp_report(
+      comp,
+      params = pr,
+      methods = input$methods,
+      model = input$model %||% "RSM",
+      mml_population = input$mml_population %||% "estimate",
+      mml_fixed_sd = assumed_sd(),
+      ability_mean = pr$ability_mean %||% (input$mean_person %||% 0),
+      ability_sd = input$sd_person %||% 1.0,
+      rater_panel = input$rater_panel %||% "fixed",
+      nsim = as.integer(input$reps %||% 20L),
+      seed = valid_seed(),
+      bn_model = bn_gen,
+      bn_risk = bn_rsk,
+      rater_contrasts = pr$panel_contrast,
+      criterion_contrasts = mfrmplanr:::planner_criterion_weights(crit_pr),
+      panel_tolerance = if (p_act) (input$panel_tol %||% 0.30) else NULL,
+      reference_plan = if ("fair" %in% input$measurement_reports) "equal_common" else NULL,
+      bias_target = selected_bias(),
+      targets = t_list
+    ))
+    list(md = md, completed = FALSE, reps = as.integer(input$reps %||% 20L))
+  })
+
+  output$adempExport <- renderUI({
+    b <- ademp_bundle()
+    doc <- enc2utf8(paste0(b$md, "\n"))
+    href <- paste0("data:text/markdown;charset=utf-8,",
+                   utils::URLencode(doc, reserved = TRUE, repeated = TRUE))
+    fname <- if (b$completed) "mfrmplanr_ademp_report.md" else "mfrmplanr_ademp_preregistration.md"
+    badge <- if (b$completed) {
+      tags$div(class = "stage-pill stage-done",
+               sprintf("Completed Simulation Report (%d replications recorded)", b$reps))
+    } else {
+      tags$div(class = "stage-pill stage-prereg",
+               sprintf("Preregistration Protocol (Pre-Simulation, %d planned replications)", b$reps))
+    }
+    tagList(
+      badge,
+      div(
+        class = "action-bar", style = "margin-bottom: 8px;",
+        tags$button(id = "copyAdemp", type = "button", class = "btn btn-default",
+                    `data-copy-target` = "adempBlock", "Copy ADEMP (.md)"),
+        tags$a(id = "downloadAdemp", class = "btn btn-default", href = href,
+               download = fname, icon("download"), "Download ADEMP (.md)")
+      ),
+      tags$pre(b$md, id = "adempBlock", style = "max-height: 440px; overflow-y: auto; white-space: pre-wrap;")
     )
   })
 }

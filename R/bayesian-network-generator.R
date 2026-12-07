@@ -4,12 +4,18 @@ bn_generating_model <- function(facet = "Criterion",
                                 halo_sd = 0,
                                 workload_drift = 0,
                                 fatigue_noise_sd = 0,
-                                workload_reference = 10) {
+                                workload_reference = 10,
+                                task_sd = 0,
+                                task_facet = "Task") {
   if (!is.null(facet) && (!is.character(facet) || length(facet) != 1L || !nzchar(trimws(facet)))) {
     stop("`facet` must be NULL or a single nonblank facet column name.", call. = FALSE)
   }
   if (!is.null(facet)) facet <- trimws(facet)
-  for (nm in c("halo_sd", "fatigue_noise_sd")) {
+  if (!is.character(task_facet) || length(task_facet) != 1L || is.na(task_facet) || !nzchar(trimws(task_facet))) {
+    stop("`task_facet` must be a single nonblank facet column name.", call. = FALSE)
+  }
+  task_facet <- trimws(task_facet)
+  for (nm in c("halo_sd", "fatigue_noise_sd", "task_sd")) {
     val <- get(nm, inherits = FALSE)
     if (!is.numeric(val) || length(val) != 1L || !is.finite(val) || val < 0) {
       stop("`", nm, "` must be a nonnegative finite scalar.", call. = FALSE)
@@ -94,6 +100,8 @@ bn_generating_model <- function(facet = "Criterion",
     nodes = topo_nodes,
     residual_sd = res_sd,
     halo_sd = halo_sd,
+    task_sd = task_sd,
+    task_facet = task_facet,
     workload_drift = workload_drift,
     fatigue_noise_sd = fatigue_noise_sd,
     workload_reference = workload_reference
@@ -127,6 +135,10 @@ topological_order_dag <- function(nodes, edges) {
 
 validate_bn_against_facets <- function(bn_model, context_facets, combined) {
   sp <- bn_model$spec
+  if (isTRUE((sp$task_sd %||% 0) > 0) && !(sp$task_facet %in% context_facets)) {
+    stop("Bayesian network `task_facet = '", sp$task_facet, "'` is not among the design context facets (",
+         paste(context_facets, collapse = ", "), ").", call. = FALSE)
+  }
   if (!is.null(sp$edges) && nrow(sp$edges) > 0L) {
     if (is.null(sp$facet) || !sp$facet %in% context_facets) {
       stop("Bayesian network `facet = '", sp$facet, "'` is not among the design context facets (",
@@ -175,14 +187,34 @@ draw_bn_generating_offsets <- function(bn_model, cells, people, raters, base_abi
     cell_offset <- cell_offset + (sub_val - ab_centered[p_idx])
   }
 
-  # 2. Rater-by-examinee Halo impression node (shared across all criteria for a Person x Rater pair)
+  # 2. Optional Task/Essay person-block effect and Rater Halo impression node
+  has_task_re <- isTRUE((sp$task_sd %||% 0) > 0) && (sp$task_facet %in% names(cells))
+  if (has_task_re) {
+    tf <- sp$task_facet
+    pt_pairs <- unique(cells[c("Person", tf)])
+    pt_pairs <- pt_pairs[order(pt_pairs$Person, pt_pairs[[tf]], method = "radix"), , drop = FALSE]
+    task_draws <- stats::rnorm(nrow(pt_pairs), 0, sp$task_sd)
+    pt_key <- paste(cells$Person, cells[[tf]], sep = "\r")
+    pt_ref <- paste(pt_pairs$Person, pt_pairs[[tf]], sep = "\r")
+    cell_offset <- cell_offset + task_draws[match(pt_key, pt_ref)]
+  }
   if (sp$halo_sd > 0) {
-    pr_pairs <- unique(cells[c("Person", "Rater")])
-    pr_pairs <- pr_pairs[order(pr_pairs$Person, pr_pairs$Rater, method = "radix"), , drop = FALSE]
-    halo_draws <- stats::rnorm(nrow(pr_pairs), 0, sp$halo_sd)
-    pr_key <- paste(cells$Person, cells$Rater, sep = "\r")
-    ref_key <- paste(pr_pairs$Person, pr_pairs$Rater, sep = "\r")
-    cell_offset <- cell_offset + halo_draws[match(pr_key, ref_key)]
+    if (has_task_re) {
+      tf <- sp$task_facet
+      ptr_pairs <- unique(cells[c("Person", tf, "Rater")])
+      ptr_pairs <- ptr_pairs[order(ptr_pairs$Person, ptr_pairs[[tf]], ptr_pairs$Rater, method = "radix"), , drop = FALSE]
+      halo_draws <- stats::rnorm(nrow(ptr_pairs), 0, sp$halo_sd)
+      ptr_key <- paste(cells$Person, cells[[tf]], cells$Rater, sep = "\r")
+      ptr_ref <- paste(ptr_pairs$Person, ptr_pairs[[tf]], ptr_pairs$Rater, sep = "\r")
+      cell_offset <- cell_offset + halo_draws[match(ptr_key, ptr_ref)]
+    } else {
+      pr_pairs <- unique(cells[c("Person", "Rater")])
+      pr_pairs <- pr_pairs[order(pr_pairs$Person, pr_pairs$Rater, method = "radix"), , drop = FALSE]
+      halo_draws <- stats::rnorm(nrow(pr_pairs), 0, sp$halo_sd)
+      pr_key <- paste(cells$Person, cells$Rater, sep = "\r")
+      ref_key <- paste(pr_pairs$Person, pr_pairs$Rater, sep = "\r")
+      cell_offset <- cell_offset + halo_draws[match(pr_key, ref_key)]
+    }
   }
 
   # 3. Workload-dependent severity drift & fatigue noise

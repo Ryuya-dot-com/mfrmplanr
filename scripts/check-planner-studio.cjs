@@ -9,7 +9,7 @@ async function checkStudio(browserType, url) {
     const page = await browser.newPage({ acceptDownloads: true });
     page.setDefaultTimeout(180000);
     await page.goto(url);
-    const app = page.frameLocator("iframe").first();
+    const app = process.argv.includes("--native") ? page : page.frameLocator("iframe").first();
     await app.locator("#preAuditTable tbody tr").first().waitFor();
     await app.locator('#tabs a[data-value="Bayesian Network Studio"]').click();
 

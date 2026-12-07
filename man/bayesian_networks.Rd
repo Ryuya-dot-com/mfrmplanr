@@ -22,7 +22,8 @@ for operational dropout, connectivity loss, and calibration readiness cascades.
 \usage{
 bn_generating_model(facet = "Criterion", edges = NULL, residual_sd = NULL,
                     halo_sd = 0, workload_drift = 0, fatigue_noise_sd = 0,
-                    workload_reference = 10)
+                    workload_reference = 10, task_sd = 0,
+                    task_facet = "Task")
 
 implied_bn_correlation(bn_model, ability_sd = 1)
 
@@ -60,7 +61,8 @@ as_bnlearn(x)
 \item{edges}{Data frame of directed edges with \code{from}, \code{to}, and
 \code{weight} columns.}
 \item{residual_sd}{Nonnegative residual standard deviation(s) for subskill nodes.}
-\item{halo_sd}{Standard deviation of shared examinee--rater halo impressions.}
+\item{halo_sd}{Standard deviation of shared examinee--rater (or examinee--task--rater when \code{task_sd > 0}) halo impressions.}
+\item{task_sd, task_facet}{Optional nonnegative standard deviation and context facet column name (default \code{"Task"}) for examinee--task prompt/essay random effects in two-stage hierarchical local dependence (\code{Person -> Task -> Task:Rater}).}
 \item{workload_drift, fatigue_noise_sd, workload_reference}{Parameters governing
 cumulative rater severity drift and observation noise.}
 \item{bn_model, object}{An \code{mfrmplanr_bn_generator} object.}

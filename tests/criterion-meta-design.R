@@ -24,7 +24,9 @@ if (requireNamespace("mfrmr",quietly=TRUE) && utils::packageVersion("mfrmr") >= 
   # No IPD subset selection when all studies provide data.
   all_ipd <- simulate_meta_design(study,1L,seed=57)
   stopifnot(all_ipd$paired$MuDifference[1L]==0,
-            identical(all_ipd$studies$Estimate,out$studies$Estimate[1:4]))
+            identical(all_ipd$studies$Estimate,out$studies$Estimate[1:4]),
+            all(is.na(all_ipd$summary$ProvisionMCSE)),
+            all(is.na(all_ipd$summary$CoverageMCSE)))
   s <- out$studies[1:3,]
   grid <- mfrmplanr:::meta_grid(c(-1,0,1),.04,c(3.2,2.4,6.4))
   original <- mfrmplanr:::meta_posterior(s,"IPD",grid,c(1,.5),.95)

@@ -37,6 +37,23 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
            tab$Below==0,tab$Above==1,tab$OutsideRate==.5,is.na(tab$MCSE))
  old <- subset(summary(mixed,type="diagnostics",fit_basis="posterior"),Metric=="PostInfit")
  stopifnot(all(old$EvaluatedValues==0),all(is.na(old$Mean)))
+ # A panel is positive as soon as a crossing is known; otherwise gaps matter.
+ g$Outfit[ix] <- c(.7, 1.3, 1)
+ mixed$diagnostics$measures <- g
+ bands <- list(c(.7, 1.3), c(.5, 1.5))
+ screen <- summary(mixed, type = "fit_screen", rater = g$Level[ix[1]], mnsq_range = bands)
+ family <- subset(screen, Scope == "any_rater" & Metric == "Either" & Direction == "outside")
+ stopifnot(identical(family$Evaluable, c(1L, 0L)), identical(family$Flagged, c(1L, 0L)),
+           identical(family$Planned, c(2L, 2L)), identical(family$FlaggedPerPlanned, c(.5, 0)),
+           family$ConditionalRate[1] == 1, is.na(family$ConditionalRate[2]), all(is.na(family$MCSE)))
+ target <- subset(screen, Scope == "target_rater" & Metric == "Either" & Direction == "outside")
+ stopifnot(all(target$Evaluable == 1L), all(target$ConditionalRate == 0))
+ stopifnot(all(subset(screen, Scope == "any_rater" & Metric == "Either" & Direction == "below")$Evaluable == 0))
+ all_bands <- summary(mixed, type = "diagnostics", mnsq_range = c(bands, bands))
+ stopifnot(!anyDuplicated(all_bands[c("Design", "Facet", "Metric", "LowerLimit", "UpperLimit")]),
+           all(sort(unique(na.omit(all_bands$LowerLimit))) == c(.5, .7)))
+ old_screen <- summary(mixed, type = "fit_screen", fit_basis = "posterior")
+ stopifnot(all(old_screen$Evaluable[old_screen$Metric == "Infit"] == 0L))
  # Custom design and facet labels can contain identical punctuation.
  dotted <- y
  for (part in names(dotted$diagnostics)) {

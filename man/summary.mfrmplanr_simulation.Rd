@@ -8,7 +8,7 @@ Fair Average evaluation, with explicit denominators.}
 \method{summary}{mfrmplanr_simulation}(object,
     type = c("overview", "targets", "conditions", "specification",
              "contrasts", "decisions", "precision", "ranking", "fair_average",
-             "diagnostics", "bias"), ...)
+             "diagnostics", "bias", "fit_screen", "residual_pca"), ...)
 \method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
 }
 \arguments{
@@ -19,15 +19,21 @@ specification returns the structured generation, estimation, evaluation and
 assignment settings. Contrasts summarizes optional severity interval performance;
 decisions summarizes cut decisions, precision summarizes user-specified precision
 goals. Fair average reports common-reference score recovery and conditional
-interval coverage. Diagnostics summarizes retained separation and level fit.}
+interval coverage. Diagnostics summarizes retained separation and level fit.
+Fit screen reports replication events for any rater and optionally one named rater.
+Residual PCA summarizes availability over all planned replications.}
 \item{...}{Additional arguments. Passed to data-frame printing by print;
 for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
+For contrasts: optional nonnegative \code{tolerance} appending three-zone directional signal, equivalence, hold, and Type S counts and rates, and \code{scale = c("logit", "reporting")} mapping the estimate, interval endpoints and truth through the same monotone expected-score difference at symmetric shifts about zero. The reference uses centered steps, equally weighted PCM step-owner curves and a centered normal ability distribution with the generating SD. The reporting-scale SE uses the derivative at the estimated contrast.
 For precision: targets, metric and tolerance, described below.
 For ranking: \code{min_usable_rate} (default 0.90), \code{min_person_r2},
-\code{max_person_rmse}, \code{max_rater_rmse} and \code{max_fair_rmse}.
+\code{max_person_rmse}, \code{max_rater_rmse}, \code{max_fair_rmse},
+\code{min_fair_coverage}, \code{cut}, \code{cut_scale = c("fair", "person")},
+and \code{min_cut_accuracy}.
 Use NULL to omit a threshold. For diagnostics: \code{fit_basis} is
 \code{"plugin"} (default) or \code{"posterior"} for MML; \code{mnsq_range}
-is a pair of screening limits (default 0.70 and 1.30). Old results without
+is a pair of screening limits (default 0.70 and 1.30) or a list of pairs.
+Fit screen uses the same arguments and accepts a planned rater ID in \code{rater}. Old results without
 posterior statistics keep those entries unavailable. For bias:
 \code{adjustment} is \code{"holm"} (default) or \code{"none"}.}
 \item{row.names}{Whether print displays row names.}
@@ -102,6 +108,39 @@ and count individual finite level statistics; their sum divided by evaluated
 values is the outside rate. MCSEs for interval rates and the outside rate use
 replication-level numerator and denominator counts. Planned denominators include excluded replications
 and unavailable levels. These descriptive summaries do not alter the ranking.
+}
+\section{Residual PCA availability}{
+When simulation requested residual PCA, \code{summary(x, type = "residual_pca")}
+reports \code{Planned}, \code{Computed}, the count computed with all levels of
+the planned facet or joint assignment (\code{FullPanel}), and the subset with
+a ready fit (\code{ReadyFullPanel}). Each rate uses all planned replications.
+The replication rows in \code{x$diagnostics$residual_pca} retain the first
+eigenvalue, actual column labels in the list column \code{Levels}, fit readiness,
+and failure reasons. The overall grouping has an empty facet name.
+These counts measure availability. They do not estimate the power of a dimensionality test.
+}
+\section{Interpreting contrast intervals}{
+\code{IntervalBasis} identifies ordinary JML target-specific checks, legacy
+ordinary JML covariance-only intervals, or the model covariance used by another
+estimator. Historical \code{Provided}, coverage and width summaries describe
+what the engine returned. \code{JMLVerifiedProvided} counts provided intervals
+for target-specific JML only. It is missing when this check was unavailable.
+Contrast precision summaries also report the basis.
+}
+\section{How often does a rater cross a fit limit?}{
+With \code{keep_diagnostics = TRUE}, \code{type = "fit_screen"} evaluates
+each replication for a selected rater and for any rater in the planned panel.
+Each band includes its endpoints. Infit and Outfit are evaluated separately
+and together (\code{Metric = "Either"}), below, above, and on either side.
+One observed crossing establishes the event. Establishing its absence
+requires all relevant statistics to be available on the requested basis
+from a ready fit. An unevaluable event remains in \code{Planned}.
+\code{ConditionalRate} and its replication-level Monte Carlo SE use
+\code{Evaluable}; \code{FlaggedPerPlanned} uses all planned replications.
+For a named rater outside a candidate roster, \code{TargetScheduled} is false
+and its rates are missing. The event unit is one replication.
+A flag rate describes the supplied generating scenario. Interpreting an
+any-rater rate as a false-flag probability requires a specified null scenario.
 }
 \section{Design ranking}{
 Ranking uses all planned replications as the denominator of \code{UsableRate}
@@ -213,10 +252,13 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
     thresholds = c(-1, 0, 1),
     rater_severity = c(r1 = -0.3, r2 = 0, r3 = 0.3),
     criterion_difficulty = c(A = -0.2, B = 0.2),
-    nsim = 2, seed = 89, keep_scores = TRUE)
+    nsim = 2, seed = 89, keep_scores = TRUE, keep_diagnostics = TRUE)
   summary(sim, type = "targets")  # Read the evaluation denominators first.
   summary(sim, type = "decisions", cuts = 0)
   summary(sim, type = "precision", targets = 0.5)
+  screen <- summary(sim, type = "fit_screen", rater = "r1",
+                    mnsq_range = list(c(.7, 1.3), c(.5, 1.5)))
+  subset(screen, Metric == "Either" & Direction == "outside")
   # Two replications demonstrate the API, not adequate planning precision.
 }
 }

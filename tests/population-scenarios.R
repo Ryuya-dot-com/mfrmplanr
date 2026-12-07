@@ -111,4 +111,15 @@ if(requireNamespace('mfrmr',quietly=TRUE) && packageVersion('mfrmr') >= '0.3.2')
     a$mml_population <- mode
     stopifnot(inherits(try(run(a), silent = TRUE), "try-error"))
   }
+  # Cohort mixture records marginal TruthPopulationSD = sqrt(2) alongside TruthWithinPersonSD = 1:
+  mix <- a
+  mix$mml_population <- "estimate"
+  mix$mml_fixed_sd <- NULL
+  mix$ability_sd <- 1
+  mix$ability_mean <- stats::setNames(rep(c(-1, 1), each = 20), paste0("p", 1:40))
+  x_mix <- run(mix)
+  stopifnot(
+    abs(x_mix$summary$TruthPopulationSD - sqrt(2)) < 1e-12,
+    abs(x_mix$summary$TruthWithinPersonSD - 1) < 1e-12
+  )
 }

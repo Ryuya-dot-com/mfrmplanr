@@ -31,15 +31,21 @@ reference:
     contents:
       - create_rating_design
       - compare_rating_designs
+      - optimize_rating_design
+      - screen_candidate_designs
       - plot.mfrmplanr_designs
 
   - title: Monte Carlo Simulation & Post-Hoc Evaluation
     desc: Simulate ordinal ratings under RSM or PCM via mfrmr (>= 0.4.0) and evaluate precision, scale ratios, cut-score decisions, and rater contrasts.
     contents:
       - simulate_rating_designs
+      - simulate_rater_effects
+      - drift_solver_guide_ja
+      - project_incomplete_dstudy
       - simulate_meta_design
       - summary.mfrmplanr_simulation
       - plot.mfrmplanr_simulation
+      - format_ademp_report
 
   - title: mfrmr Theoretical & Diagnostic Plot Wrappers
     desc: Delegate test information, conditional standard errors, category curves, Wright maps, pathway plots, and D-Study frontiers to mfrmr.

@@ -125,11 +125,17 @@ if (requireNamespace("shiny", quietly = TRUE) &&
                       mml_population = "estimate_mean", mml_fixed_sd = .7, run_btn = 6L,
                       measurement_reports = c("fair","fit","bias"), fit_basis = "posterior",
                       bias_rater = "r2", bias_criterion = "Cr02", bias_shift = -.8)
+    session$setInputs(screen_rater = "r2")
     stored <- sim_res()$simulation
     stopifnot(stored$settings$ability_mean == .5, stored$settings$ability_sd == 1.4,
               stored$settings$mml_fixed_sd == .7,
               all(sim_res()$ranking$AssumedPopulationSD == .7),
               grepl("SD fixed at 0.7", output$populationSummary, fixed = TRUE))
+    screen <- summary(stored, type = "fit_screen", rater = "r2", fit_basis = "posterior",
+                      mnsq_range = list(c(.7, 1.3), c(.5, 1.5)))
+    stopifnot(identical(screen_report(), screen), grepl("r2", output$screenTable, fixed = TRUE),
+              grepl('rater = "r2", mnsq_range', code_text(), fixed = TRUE),
+              isTRUE(all.equal(read.csv(output$screenCSV), screen, check.attributes = FALSE)))
     replay <- new.env(parent = globalenv())
     eval(parse(text = code_text()), replay)
     stopifnot(isTRUE(all.equal(replay$simulation$replicates, stored$replicates)),
@@ -141,11 +147,16 @@ if (requireNamespace("shiny", quietly = TRUE) &&
               nrow(read.csv(output$biasCSV)) == nrow(result()$bias_report),
               identical(readRDS(output$measurementRDS)$settings, stored$settings))
 
-    # The preview count matches the actual roster, including uneven anchor panels.
+    # The preview count matches the actual roster, including uneven anchor and panel_share panels.
     for (tp in c("spiral", "balanced", "crossed", "anchor")) {
       session$setInputs(topology = tp, p_range = c(25, 35), n_rater = 5L, raters_per_person = 4L)
       stopifnot(all(planned_cells() == current_comparison()$overview$RatingCells))
     }
+    session$setInputs(topology = "panel_share", p_range = c(25, 35), n_rater = 5L, raters_per_person = 4L)
+    stopifnot(inherits(tryCatch(current_comparison(), validation = identity), "validation"))
+    session$setInputs(topology = "panel_share", p_range = c(25, 35), n_rater = 5L, raters_per_person = 2L)
+    stopifnot(all(planned_cells() == current_comparison()$overview$RatingCells))
+    session$setInputs(topology = "anchor")
     old_query <- sub("^[^?]*[?]", "", output$downloadPreRoster)
     session$setInputs(topology = "spiral", p_range = c(30, 30), n_rater = 6L, raters_per_person = 2L,
                       add_facet = 2L, ef_levels_1 = 8L, ef_levels_2 = 8L, ef_levels_3 = 8L)
@@ -155,6 +166,80 @@ if (requireNamespace("shiny", quietly = TRUE) &&
               routes$downloadPreRoster(paste0(old_query, "&plan=", plan))$status == 409L)
     session$setInputs(run_btn = 4L)
     stopifnot(grepl("25,000", output$runStatus), is.null(result()))
+  })
+
+  # Exercise Two-Panel Severity Equivalence & Review (CML) preset + exported script replay:
+  shiny::testServer(app_obj, {
+    session$setInputs(
+      preset = "panel_cml",
+      p_range = c(30, 30), p_points = 1L, n_cat = 5L, n_rater = 6L,
+      topology = "panel_share", raters_per_person = 2L,
+      share_range = c(3L, 15L), share_points = 2L,
+      methods = "CML", model = "RSM",
+      ef_name_1 = "Criterion", ef_levels_1 = 4L, ef_sd_1 = 0.39,
+      mean_person = 0, sd_person = 1.0, sd_rater = 0.20,
+      rater_panel = "fixed", target_rel = 0.80, target_rater_rmse = 0.20,
+      subskill_chain = 0, halo_sd = 0, workload_drift = 0, use_bn_missingness = FALSE,
+      report_panel = TRUE, report_criterion = FALSE,
+      measurement_reports = character(0),
+      panel_gap = 0.70, panel_tol = 0.30, cohort_gap = 1.00,
+      reps = 2L, seed = 2026L, threads = 1L, run_btn = 1L
+    )
+    stopifnot(
+      grepl("1.02 reporting points", output$panelScaleHint$html, fixed = TRUE),
+      grepl("shared k = {3, 15}", output$workloadPreview$html, fixed = TRUE),
+      nrow(panel_report_df()) == 2L,
+      nzchar(output$panelTable),
+      nrow(read.csv(output$panelCSV)) == 2L
+    )
+    panel_script <- code_text()
+    stopifnot(
+      !grepl(":::", panel_script),
+      grepl("topology = 'panel_share'", panel_script, fixed = TRUE),
+      grepl("panel_gap = 0.7", panel_script, fixed = TRUE),
+      grepl("cohort_gap = 1", panel_script, fixed = TRUE),
+      grepl("tolerance = 0.3", panel_script, fixed = TRUE)
+    )
+    panel_replay <- new.env(parent = globalenv())
+    eval(parse(text = panel_script), panel_replay)
+    stopifnot(identical(
+      summary(panel_replay$simulation, type = "contrasts", tolerance = 0.30),
+      panel_report_df()
+    ))
+    # Changing n_rater preserves static panel inputs; NA numeric inputs trigger clean validation:
+    session$setInputs(n_rater = 8L)
+    stopifnot(isTRUE(panel_active()), grepl("1.02 reporting points", output$panelScaleHint$html, fixed = TRUE))
+    session$setInputs(panel_tol = NA_real_)
+    stopifnot(
+      inherits(tryCatch(output$panelScaleHint, validation = identity), "validation"),
+      inherits(tryCatch(code_text(), validation = identity), "validation")
+    )
+    session$setInputs(panel_tol = 0.30)
+    # Verify ADEMP stage switching and sidebar badges on completed run:
+    stopifnot(
+      is.null(output$bnActiveBadge),
+      grepl("Fixed", output$advActiveBadge$html, fixed = TRUE),
+      isTRUE(ademp_bundle()$completed),
+      grepl("Completed Monte Carlo simulation report", ademp_bundle()$md, fixed = TRUE),
+      inherits(output$panelPlotly, "json") || is.character(output$panelPlotly)
+    )
+    session$setInputs(ademp_stage = "prereg", halo_sd = 0.25)
+    stopifnot(
+      grepl("BN active", output$bnActiveBadge$html, fixed = TRUE),
+      !isTRUE(ademp_bundle()$completed),
+      grepl("Pre-simulation preregistration protocol", ademp_bundle()$md, fixed = TRUE)
+    )
+    session$setInputs(ademp_stage = "auto", halo_sd = 0)
+    # Random rater panel cannot be combined with fixed panel_gap in UI or exported code:
+    session$setInputs(rater_panel = "random")
+    stopifnot(
+      grepl("Random panel", output$advActiveBadge$html, fixed = TRUE),
+      inherits(tryCatch(current_params(), validation = identity), "validation"),
+      inherits(tryCatch(code_text(), validation = identity), "validation")
+    )
+    session$setInputs(run_btn = 2L)
+    stopifnot(grepl("Fixed representative panel", output$runStatus, fixed = TRUE), is.null(result()))
+    session$setInputs(rater_panel = "fixed")
   })
 
   shiny::testServer(app_obj, {
@@ -169,5 +254,96 @@ if (requireNamespace("shiny", quietly = TRUE) &&
     stopifnot(identical(criterion_updates, "Cr02"))
     session$setInputs(bias_criterion = "Cr03", ef_levels_1 = 2)
     stopifnot(identical(criterion_updates, c("Cr02", "Cr01")))
+  })
+
+  # Exercise beginner onboarding goal cards, bias_screen preset, and live nextStepBanner:
+  shiny::testServer(app_obj, {
+    sent <- list()
+    session$sendInputMessage <- function(inputId, message) {
+      sent[[inputId]] <<- message
+    }
+    session$setInputs(methods = c("MML", "CML"))
+    stopifnot(
+      grepl("Next step:", output$nextStepBanner$html, fixed = TRUE),
+      grepl("Run Simulation", output$nextStepBanner$html, fixed = TRUE)
+    )
+    session$setInputs(methods = character(0))
+    stopifnot(grepl("Select at least one", output$nextStepBanner$html, fixed = TRUE))
+
+    sent <- list()
+    session$setInputs(goal_bias = 1L)
+    stopifnot(
+      identical(n_extra(), 1L),
+      identical(sent$preset$value, "bias_screen"),
+      identical(sent$measurement_reports$value, "bias"),
+      isTRUE(all.equal(as.numeric(sent$bias_shift$value), 0.50)),
+      identical(sent$tabs$value, "Design Audit & BN Risk")
+    )
+
+    sent <- list()
+    session$setInputs(goal_panel = 1L)
+    stopifnot(
+      identical(sent$preset$value, "panel_cml"),
+      identical(sent$topology$value, "panel_share"),
+      identical(sent$methods$value, "CML"),
+      isTRUE(sent$report_panel$value),
+      identical(sent$preview_plot_type$value, "assignment")
+    )
+
+    sent <- list()
+    session$setInputs(goal_stress = 1L)
+    stopifnot(
+      identical(sent$preset$value, "stress_bn"),
+      isTRUE(sent$use_bn_missingness$value),
+      identical(sent$tabs$value, "Bayesian Network Studio")
+    )
+
+    sent <- list()
+    session$setInputs(goal_pilot = 1L)
+    stopifnot(identical(sent$preset$value, "pilot"))
+
+    session$setInputs(
+      p_range = c(18L, 18L), p_points = 1L, n_cat = 4L, n_rater = 4L,
+      topology = "spiral", raters_per_person = 2L, methods = "CML",
+      model = "RSM", ef_name_1 = "Criterion", ef_levels_1 = 2L, ef_sd_1 = 0.25,
+      mean_person = 0, sd_person = 1.0, sd_rater = 0.30, rater_panel = "fixed",
+      target_rel = 0.75, target_rater_rmse = 0.35,
+      subskill_chain = 0, halo_sd = 0, workload_drift = 0, use_bn_missingness = FALSE,
+      report_panel = FALSE, report_criterion = FALSE, measurement_reports = character(0),
+      reps = 2L, seed = 2026L, threads = 1L, run_btn = 1L
+    )
+    stopifnot(
+      grepl("Simulation complete", output$nextStepBanner$html, fixed = TRUE),
+      nzchar(output$analyticalScreenTable)
+    )
+
+    # Verify analytical top-K funnel, cluster_adjusted halo SE mode, and Fair RMSE target parity:
+    session$setInputs(
+      p_range = c(18L, 30L), p_points = 2L,
+      screen_top_k = 1L, halo_se_mode = "cluster_adjusted",
+      measurement_reports = "fair", target_fair_rmse = 0.35,
+      run_btn = 2L
+    )
+    stopifnot(
+      nrow(result()$simulation$summary) == 1L,
+      !is.null(result()$simulation$analytical_screen),
+      grepl("screen_top_k = 1L", code_text(), fixed = TRUE),
+      grepl("se_type = 'cluster_adjusted'", code_text(), fixed = TRUE),
+      grepl("max_fair_rmse = 0.35", code_text(), fixed = TRUE)
+    )
+    funnel_replay <- new.env(parent = globalenv())
+    eval(parse(text = code_text()), funnel_replay)
+    stopifnot(identical(funnel_replay$ranking$Decision, sim_res()$ranking$Decision))
+
+    if ("fit_mfrm_testlet" %in% getNamespaceExports("mfrmr")) {
+      session$setInputs(
+        methods = "MML", halo_se_mode = "testlet_mml",
+        reps = 2L, run_btn = 3L
+      )
+      stopifnot(
+        identical(result()$simulation$settings$halo_remedy, "testlet_mml"),
+        grepl("halo_remedy = 'testlet_mml'", code_text(), fixed = TRUE)
+      )
+    }
   })
 }

@@ -6,7 +6,7 @@ summary_precision <- function(object, targets, metric=c("person_error","fair_err
   if(!is.numeric(tolerance)||length(tolerance)!=1L||!is.finite(tolerance)||tolerance<0||tolerance>=1)
     stop("`tolerance` must be in [0, 1).",call.=FALSE)
   if(metric %in% c("contrast_width","contrast_half_width")) {
-    r<-object$contrast_intervals
+    r<-contrast_rows_with_basis(object)
     if(is.null(r)) stop("No contrast intervals are stored.",call.=FALSE)
     r$Value<-r$Upper-r$Lower;r$Target<-r$Contrast
     if (metric == "contrast_half_width") r$Value <- r$Value / 2
@@ -35,6 +35,8 @@ summary_precision <- function(object, targets, metric=c("person_error","fair_err
     }))
   })
   out <- do.call(rbind, out)
+  if (!is.null(r$IntervalBasis))
+    out$IntervalBasis <- r$IntervalBasis[match(out$Design, r$Design)]
   rownames(out) <- NULL
   out
 }

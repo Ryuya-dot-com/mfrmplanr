@@ -13,12 +13,12 @@ create_rating_design(n_examinees, n_raters, criteria = NULL,
                      max_essays_per_rater = NULL,
                      budget = NULL, connected = TRUE,
                      extra_facets = NULL,
-                     topology = c("balanced", "spiral", "anchor", "crossed"),
+                     topology = c("balanced", "spiral", "anchor", "panel_share", "crossed"),
                      anchor_examinees = NULL)
 
 create_candidate_grid(n_examinees, n_raters, criteria = NULL,
                       extra_facets = NULL,
-                      topology = c("spiral", "balanced", "anchor", "crossed"),
+                      topology = c("spiral", "balanced", "anchor", "panel_share", "crossed"),
                       raters_per_examinee = 2L,
                       anchor_examinees = 6L,
                       budget = NULL,
@@ -45,9 +45,12 @@ additional context facets (for example, \code{list(Task = c("T1", "T2"),
 Occasion = c("O1", "O2"))}).}
 \item{topology}{Rater-linking layout: degree-balanced forest joining
 (\code{"balanced"}), cyclic spiral rotation (\code{"spiral"}), two rater panels
-bridged by common examinees (\code{"anchor"}), or fully crossed (\code{"crossed"}).}
-\item{anchor_examinees}{Nonnegative whole number(s) of shared anchor examinees
-scored by all raters when \code{topology = "anchor"}.}
+bridged by common examinees scored by every rater (\code{"anchor"}), two rater
+panels reallocating \code{anchor_examinees} double- or multi-marked examinees
+across panels at a fixed per-examinee rating budget (\code{"panel_share"}), or
+fully crossed (\code{"crossed"}).}
+\item{anchor_examinees}{Nonnegative whole number(s) of shared cross-panel
+examinees when \code{topology} is \code{"anchor"} or \code{"panel_share"}.}
 \item{network, rater_panels}{Passed to \code{compare_rating_designs()} by
 \code{create_candidate_grid()}.}
 }

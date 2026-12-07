@@ -23,7 +23,12 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         facet_effects = NULL, step_facet = NULL,
                         bn_model = NULL, bn_risk = NULL,
                         rater_panel = c("fixed", "random"), criterion_contrasts = NULL,
-                        mml_fixed_sd = NULL, progress = NULL, bias_target = NULL)
+                        mml_fixed_sd = NULL, progress = NULL, bias_target = NULL,
+                        residual_pca = c("none", "facet", "overall", "both"),
+                        se_type = c("model", "sandwich", "cluster_adjusted"),
+                        halo_remedy = c("none", "bundle_sum", "testlet_mml"),
+                        testlet_facets = NULL,
+                        screen_top_k = NULL)
 }
 \arguments{
   \item{bias_target}{Optional list with character IDs \code{rater} and \code{criterion}
@@ -54,13 +59,43 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   uses separate substreams and preserves the original generated ratings.}
   \item{allow_partial}{Allow incomplete planned rubrics when TRUE. Default FALSE.
   Realized missingness can produce partial rubrics regardless of this option.}
-  \item{rater_anchors}{Optional named vector fixing every planned rater to its
-  known generating severity. RSM/PCM only; inaccurate/partial calibration and
-  rater interval contrasts with fixed raters are not supported.}
+  \item{rater_anchors}{Optional known locations of one or more planned raters.
+  For rater-owned PCM steps the locations are generating severities plus
+  their mean steps, up to one common anchor origin. Other models require the
+  specified generating severities. At least one nonzero-weight rater in each
+  requested rater contrast must be free.}
 
   \item{keep_diagnostics}{Retain facet-level reliability and level-specific fit
   diagnostics in the diagnostics component. Default FALSE. Tables preserve
   planned levels and unavailable values; no fitted models are retained.}
+  \item{residual_pca}{Optional residual PCA for each fitted replication.
+  Choose \code{"facet"} for individual non-person facets, \code{"overall"}
+  for joint facet levels, or \code{"both"}. The default \code{"none"} skips
+  PCA. Requesting PCA also retains diagnostics. See
+  \code{\link{summary.mfrmplanr_simulation}} for counts and denominators.}
+  \item{se_type}{Covariance basis for facet/contrast and Fair Average intervals:
+  \code{"model"} (default naive model covariance), \code{"sandwich"} (finite-cluster
+  CR1 person-clustered sandwich covariance; requires \code{method = "MML"}), or
+  \code{"cluster_adjusted"} (inflates intervals using the empirical within-performance
+  halo Kish design effect across all estimators).}
+  \item{halo_remedy}{Estimation-side structural remedy for within-performance halo
+  and nested local dependence: \code{"none"} (default), \code{"bundle_sum"}
+  (collapses \code{Criterion} within each performance into a polytomous sum score
+  before calibration and rescales Fair Average back onto the per-criterion rubric
+  scale), or \code{"testlet_mml"} (fits a 1-stage or 2-stage hierarchical
+  random-testlet MML model via \code{mfrmr::mfrm_testlet_batch_fit()} in
+  \pkg{mfrmr} >= 0.4.1 to recover unattenuated facet contrasts, examinee EAP
+  intervals, and nested testlet variances).}
+  \item{testlet_facets}{Optional character vector of length 1 (for example
+  \code{"Rater"} or \code{"Task"}) or length 2 (for example
+  \code{c("Task", "Rater")} for two-stage \code{Person -> Task -> Task:Rater}
+  dependence) used when \code{halo_remedy = "testlet_mml"}. Defaults to
+  \code{c(task_facet, "Rater")} when \code{bn_model} specifies a positive
+  \code{task_sd}, and \code{"Rater"} otherwise.}
+  \item{screen_top_k}{Optional positive integer running
+  \code{\link{screen_candidate_designs}} across all candidates first and executing
+  Monte Carlo calibrations only on the top \code{screen_top_k} ranked designs
+  (storing the full analytical table in \code{$analytical_screen}).}
   \item{keep_scores}{Retain person-level truth, estimates and evaluation states
   for post-hoc cut-score comparisons. Default FALSE avoids storage proportional
   to persons times replications times designs. Person estimates are shifted
@@ -100,16 +135,20 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   \item{progress}{Optional function of \code{completed}, \code{total} and
   \code{detail}, called at candidate/estimator and batch boundaries.
   Counts processed planned calibrations including design exclusions.}
-  \item{ability_mean}{Finite mean of the generating normal ability distribution,
-  before the facet/step location adjustment. Does not set the fitted mean.}
+  \item{ability_mean}{Finite scalar mean of the generating normal ability
+  distribution, or a named finite numeric vector with one generating mean per
+  planned \code{Person} (for nonequivalent batch or cohort intakes), before
+  facet/step location adjustment. Does not set the fitted MML mean.}
   \item{model}{Generating and fitted model: RSM or criterion-specific PCM.}
   \item{method}{Calibration method passed to \code{mfrmr::mfrm_batch_fit()}.}
   \item{person_score}{For MML, auto selects EAP; WLE may be selected explicitly.
   CML uses WLE (auto or WLE). JML and Jeffreys-penalized JML require auto and
   retain their corresponding joint estimates. Unsupported combinations are errors.}
-  \item{batch_size}{Maximum number of fitted objects and realized missing-data
-  tables retained in each batch. Complete designs reuse the planned table and
-  connectivity audit. This does not bound the complete generated score matrix. Changing
+  \item{batch_size}{Maximum number of replications per fitting call.
+  Complete designs reuse the planned table and connectivity audit. A paired bias
+  screen builds its shifted response table for the current batch. Fits from
+  the primary, null and shifted analyses can coexist for that batch. The
+  generated score and observation matrices can still span all replications. Changing
   this value preserves the generated draws for a fixed seed.}
   \item{threads}{Positive number of C++ workers passed to
   \code{mfrmr::mfrm_batch_fit()}. Default one. The engine applies its CRAN
@@ -136,7 +175,9 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   It need not match the generating distribution: the generating mean on the
   fitted scale is \code{ability_mean - TruthLocationShift}. Nonzero facet or
   step means can change this even when \code{ability_mean = 0}.
-  \code{PopulationMode}, \code{TruthPopulationMean}, \code{TruthPopulationSD},
+  \code{PopulationMode}, \code{TruthPopulationMean}, \code{TruthPopulationSD}
+  (marginal SD across candidate examinees, including between-cohort mean dispersion),
+  \code{TruthWithinPersonSD} (within-person \code{ability_sd}),
   and \code{FixedPopulationMatchesTruth} describe this distinction in both
   summaries and replication tables. The match flag uses tolerance 1e-10 and
   is \code{NA} for estimated or inapplicable population models, not a test of fit.
@@ -164,9 +205,10 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   random seed before calling this function for a reproducible comparison.
 
   By default connected designs with complete rubrics are attempted.
-  Use allow_partial for incomplete planned rubrics. Disconnected designs
-  require the explicit known-rater calibration option; without it they are
-  unattempted. Budget checks
+  Use allow_partial for incomplete planned rubrics. Known rater anchors can
+  link disconnected designs. With mfrmr 0.4.1 or later, ordinary JML also
+  attempts unlinked designs when a rater or criterion contrast is requested,
+  to evaluate comparisons within connected components. Budget checks
   are available from \code{comparison} and do not stop a simulation. Fits
   use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.4.0 or later, with
   the requested calibration and scoring methods. Generating values are not passed to the estimator except for explicitly
@@ -174,7 +216,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
 
   A replication is usable when the engine reports inference readiness, each
   declared category occurs for each step owner (globally for RSM, separately
-  for every criterion for PCM), and every examinee has a finite score estimate.
+  for each observed step owner for PCM), and every examinee has a finite score estimate.
   \code{MissingCategories} counts globally absent categories;
   \code{MissingStepCategories} sums absent owner-category combinations.
   This full-support policy is stricter than engine inference readiness.
@@ -182,7 +224,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   A failed batch is retried one replication at a time to isolate failures.
 
   Examinee RMSE compares the selected scores with generated abilities minus
-  \code{TruthLocationShift}: the unweighted mean severity of the candidate
+  \code{TruthLocationShift}: for an unanchored panel, the unweighted mean severity of the candidate
   panel, plus mean criterion difficulty, plus the mean of owner step means.
   This expresses truth on the engine's zero-sum facet and step scale; estimates
   are not aligned to truth using a fitted shift or rescaling. \code{ScoreMethod}
@@ -213,7 +255,7 @@ replication numbers or seeds alone are insufficient. No automatic pooling or
 cross-run paired comparison is performed. Different generating parameters
 may share underlying random numbers but do not represent the same generated
 data. The caller's RNG kind and state are restored, including on generation
-errors. Box-Muller normal RNG is rejected in this mode because its cached
+errors. Both explicit and sequential simulation reject Box-Muller because its cached
 normal variate is not stored in \code{.Random.seed}; select Inversion before
 calling. Only requested rating cells are retained, although uniforms for the
 full person roster are drawn within each used rater/criterion block.
@@ -289,8 +331,9 @@ realizations obtained from seeds used with earlier development versions.
 Planned rosters and assignments remain in comparison. Replication rows report
 ObservedRatingCells, ObservedPersons, ObservedRaters and ObservedComponents.
 Independent cell loss and rater dropout are applied after rating generation,
-without replacing lost ratings or enlarging the budget. Empty or unanchored
-disconnected realized designs are unattempted and remain in planned denominators.
+without replacing lost ratings or enlarging the budget. Empty realized designs
+are unattempted. The same contrast-specific JML rule applies when missingness
+disconnects a planned design. Every replication remains in the planned denominator.
 Missing person/rater estimates are matched back to the planned roster.
 Retained scores use Status (and FairStatus) = "not_observed" for people
 with no remaining ratings, separately from "nonfinite_score" for observed
@@ -302,10 +345,11 @@ Location shifts use observed rater and criterion levels in each replication;
 summary TruthPopulationMean/FixedPopulationMatchesTruth are NA if they vary.
 This models independent missingness, not score-dependent missingness.
 
-With rater_anchors, all raters are fixed to known true values and the rater
-mean is not subtracted from the person origin. Readiness remains the engine's
-decision. Rater recovery is marked fixed_calibration and excluded from rater
-RMSE: knowing a parameter is not successful estimation of it. Anchor uncertainty,
+With active rater anchors, free raters are compared on the anchored origin.
+For rater-owned PCM steps, rater recovery and its scale ratio use generating
+severity plus the mean step of each rater. The anchor offset is the difference
+between that location and the supplied anchor. It also shifts the person origin.
+A fully anchored panel has no free rater RMSE. Anchor uncertainty,
 group anchoring and estimated calibration reuse are not modeled here.
 
 GMFRM simulation is not available.
@@ -318,8 +362,9 @@ criterion-specific PCM ladders, the centered location includes the mean
 generating step for that criterion. Under subskill or halo scenarios, comparisons
 are against the generating structural contrast. Zero-sum weights remove the arbitrary panel location origin.
 The true contrast uses generating severities; positive a-minus-b indicates
-that rater a is more severe. The model covariance comes from the public
-\code{vcov(fit, facet = "Rater", se_type = "model")} method. Variance is
+that rater a is more severe. Ordinary JML with mfrmr 0.4.1 or later uses
+\code{mfrm_contrasts()} for the requested facet and confidence level. Other
+fits use \code{vcov()} for that facet. Variance is
 \eqn{c^T V c}, including off-diagonal covariance, and limits use a normal
 quantile. These are marginal, unadjusted intervals, not simultaneous intervals
 or sandwich intervals. The approximation depends on calibration method and
@@ -327,8 +372,18 @@ information; nominal confidence does not guarantee finite-sample coverage.
 
 \code{contrast_intervals} retains every design/replication/contrast, truth,
 estimate, SE, limits, level, attempted/provided status, coverage and reason.
-The same engine-readiness and full-step-support gates apply, but finite scores
-for every person are not required. Failed or unattempted fits and missing or
+The planner requires full step support for each interval. With mfrmr 0.4.1
+or later, ordinary JML uses the engine's contrast-specific readiness.
+\code{unidentified_contrast} indicates an undetermined contrast on the fitted
+scale. \code{no_finite_contrast_mle} indicates a likelihood boundary.
+\code{contrast_invariant_covariance_unverified} withholds an interval when
+another parameter diverges and the covariance for this contrast is unverified.
+\code{unobserved_contrast_level} records the loss of a required level.
+\code{SharedPersons} counts observed people common to the positive and
+negative sides. \code{JMLInformativeSharedPersons} counts the non-extreme
+people among them. These counts are NA when the audit is unavailable.
+Other estimators and mfrmr 0.4.0 use whole-fit readiness for intervals.
+Failed or unattempted fits and missing or
 invalid covariance do not yield replacement intervals; Covered remains NA.
 Nonpositive contrast variance is rejected, not converted to a zero-width CI.
 

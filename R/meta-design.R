@@ -19,58 +19,98 @@ meta_grid <- function(steps, spacing, limits) {
   list(mu=mu, tau=tau, delta=delta, logz=logz, spacing=spacing)
 }
 
-meta_study <- function(design, steps, mu, tau, rater_sd) {
-  n <- design$persons
-  depth <- design$raters_per_response
-  person <- rep(seq_len(n), each=depth)
-  rater <- 1L + (person + rep(seq_len(depth), n) - 2L) %% design$raters
+meta_study_template <- function(n, raters, depth) {
+  person <- rep(seq_len(n), each = depth)
+  rater <- 1L + (person + rep(seq_len(depth), n) - 2L) %% raters
+  list(
+    n = n, raters = raters, pairs = length(person),
+    person = person, rater = rater,
+    template = data.frame(
+      Person = rep(person, 2L),
+      Rater = rep(rater, 2L),
+      Criterion = rep(c("A", "B"), each = length(person)),
+      Score = 0L
+    )
+  )
+}
+
+meta_study_draw <- function(tmpl, steps, mu, tau, rater_sd) {
   truth <- stats::rnorm(1L, mu, tau)
-  baseline <- stats::rnorm(n)[person] - stats::rnorm(design$raters, sd=rater_sd)[rater]
-  score <- function(eta) {
-    m <- length(steps)
-    logits <- sweep(outer(eta, 0:m), 2L, c(0, cumsum(steps)), "-")
-    p <- exp(logits - apply(logits, 1L, max))
-    u <- stats::runif(length(eta)) * rowSums(p)
-    draws <- integer(length(eta))
-    cum <- numeric(length(eta))
-    for (j in seq_len(m)) {
-      cum <- cum + p[, j]
-      draws <- draws + as.integer(u >= cum)
-    }
-    draws
-  }
-  a <- score(baseline-truth/2)
-  b <- score(baseline+truth/2)
-  d <- data.frame(Person=rep(person, 2L), Rater=rep(rater, 2L),
-                  Criterion=rep(c("A","B"), each=length(a)), Score=c(a,b))
-  fit <- tryCatch(mfrmr::fit_mfrm(d, person="Person", facets=c("Rater","Criterion"),
-    score="Score", model="RSM", method="JML", rating_min=0L, rating_max=length(steps),
-    step_constraints=data.frame(Level="shared", From=seq_along(steps)-1L,
-                                To=seq_along(steps), Value=steps-mean(steps)),
-    control=list(xtreme=0, jml_penalty="none", maxit=500L, reltol=1e-9)), error=identity)
+  baseline <- stats::rnorm(tmpl$n)[tmpl$person] -
+    stats::rnorm(tmpl$raters, sd = rater_sd)[tmpl$rater]
+  u_a <- stats::runif(tmpl$pairs)
+  a <- draw_rating_scale(baseline - truth / 2, steps, u_a)
+  u_b <- stats::runif(tmpl$pairs)
+  b <- draw_rating_scale(baseline + truth / 2, steps, u_b)
+  counts <- tabulate(a + b + 1L, 2L * length(steps) + 1L)
+  list(
+    truth = truth,
+    scores = c(a, b),
+    pairs = tmpl$pairs,
+    informative = sum(counts[-c(1L, length(counts))]),
+    b_total = sum(b),
+    counts = counts
+  )
+}
+
+meta_extract_fit <- function(fit) {
   estimate <- se <- NA_real_
   converged <- !inherits(fit, "error") && isTRUE(fit$converged)
   status <- if (inherits(fit, "error")) conditionMessage(fit) else fit$readiness$status
   if (!inherits(fit, "error") && isTRUE(fit$readiness$ready)) {
     ad <- tryCatch({
-      loc <- fit$facets[fit$facets$Facet=="Criterion", ]
-      V <- stats::vcov(fit, facet="Criterion", se_type="model")
-      w <- c(A=1,B=-1)
-      c(sum(w * loc$Estimate[match(names(w),loc$Level)]),
-        sqrt(drop(w %*% V[names(w),names(w)] %*% w)))
-    }, error=function(e) c(NA_real_,NA_real_))
+      loc <- fit$facets[fit$facets$Facet == "Criterion", ]
+      V <- stats::vcov(fit, facet = "Criterion", se_type = "model")
+      w <- c(A = 1, B = -1)
+      c(sum(w * loc$Estimate[match(names(w), loc$Level)]),
+        sqrt(drop(w %*% V[names(w), names(w)] %*% w)))
+    }, error = function(e) c(NA_real_, NA_real_))
     estimate <- ad[1L]
     se <- ad[2L]
-    if (!is.finite(estimate) || !is.finite(se) || se<=0) status <- "invalid_JML_estimate_or_SE"
+    if (!is.finite(estimate) || !is.finite(se) || se <= 0) status <- "invalid_JML_estimate_or_SE"
   }
-  counts <- tabulate(a+b+1L, 2L*length(steps)+1L)
-  data.frame(Truth=truth, Estimate=estimate, SE=se, ADStatus=status, Converged=converged,
-             Pairs=length(a), InformativePairs=sum(counts[-c(1L,length(counts))]),
-             BTotal=sum(b), as.list(stats::setNames(counts,paste0("t",seq_along(counts)-1L))))
+  list(estimate = estimate, se = se, converged = converged, status = status)
+}
+
+meta_fit_group <- function(tmpl, score_mat, steps) {
+  sc_df <- data.frame(
+    Level = "shared",
+    From = seq_along(steps) - 1L,
+    To = seq_along(steps),
+    Value = steps - mean(steps)
+  )
+  fits <- tryCatch(
+    suppressWarnings(mfrmr::mfrm_batch_fit(
+      tmpl$template, person = "Person", facets = c("Rater", "Criterion"),
+      score = "Score", score_matrix = score_mat,
+      model = "RSM", method = "JML",
+      rating_min = 0L, rating_max = length(steps),
+      step_constraints = sc_df,
+      xtreme = 0, maxit = 500L, reltol = 1e-9, return_fits = TRUE
+    )),
+    error = identity
+  )
+  if (!inherits(fits, "error")) return(lapply(fits, meta_extract_fit))
+  lapply(seq_len(ncol(score_mat)), function(col) {
+    d <- tmpl$template
+    d$Score <- score_mat[, col]
+    fit <- tryCatch(
+      mfrmr::fit_mfrm(
+        d, person = "Person", facets = c("Rater", "Criterion"),
+        score = "Score", model = "RSM", method = "JML",
+        rating_min = 0L, rating_max = length(steps),
+        step_constraints = sc_df,
+        control = list(xtreme = 0, jml_penalty = "none", maxit = 500L, reltol = 1e-9)
+      ),
+      error = identity
+    )
+    meta_extract_fit(fit)
+  })
 }
 
 # Marginalize the latent contrast separately for each study, then combine the
-# selected studies. Endpoint weights implement trapezoidal integration.
+# selected studies. Endpoint weights implement trapezoidal integration without
+# allocating 3D study x mu x tau arrays.
 meta_posterior <- function(studies, method, g, prior_sd, level) {
   fail <- function(status) list(status=status, mu=rep(NA_real_,3L), tau=rep(NA_real_,3L),
                                 study=rep(NA_real_,nrow(studies)))
@@ -82,56 +122,94 @@ meta_posterior <- function(studies, method, g, prior_sd, level) {
   tau <- g$tau
   delta <- g$delta
   k <- nrow(studies)
+  n_mu <- length(mu)
+  n_tau <- length(tau)
   joint <- outer(stats::dnorm(mu,sd=prior_sd[1L],log=TRUE),
                  stats::dnorm(tau,sd=prior_sd[2L],log=TRUE), "+")
-  conditional <- array(0,c(k,length(mu),length(tau)))
+  trap_mu <- rep.int(1, n_mu)
+  trap_mu[c(1L, n_mu)] <- 0.5
   if (ipd) {
     nt <- as.matrix(studies[paste0("t",seq_len(ncol(g$logz))-1L)])
     ll <- outer(studies$BTotal,delta) - tcrossprod(nt,g$logz)
     # A sharp study likelihood needs a delta grid fine enough to resolve it.
     if (any(apply(ll,1,function(x) sum(x >= max(x)-0.5)) < 3L))
       return(fail("study_grid_resolution"))
-    ell <- exp(ll-apply(ll,1L,max))
+    ll_max <- apply(ll,1L,max)
+    ell <- exp(ll - ll_max)
     ends <- c(1L,length(delta))
     moment <- sweep(ell,2L,delta,"*")
     distance <- outer(delta,mu,"-")
     zero <- match(mu,delta)
-    edge <- array(0,c(k,length(mu),length(tau)))
+    col_max <- rep.int(-Inf, n_tau)
+    shrink_by_tau <- matrix(0, nrow = k, ncol = n_tau)
+    edge_by_tau <- matrix(0, nrow = k, ncol = n_tau)
+  } else {
+    se_sq <- studies$SE^2
+    difference <- outer(studies$Estimate, mu, "-")
+    diff_sq <- difference^2
   }
-  for (j in seq_along(tau)) {
+  for (j in seq_len(n_tau)) {
     t <- tau[j]
     if (ipd) {
       if (t==0) {
-        logmass <- ll[,zero,drop=FALSE] - apply(ll,1L,max)
-        conditional[,,j] <- rep(mu,each=k)
+        logmass <- ll[,zero,drop=FALSE] - ll_max
+        col_j <- joint[, j] + colSums(logmass)
+        joint[, j] <- col_j
+        mj <- max(col_j)
+        col_max[j] <- mj
+        if (is.finite(mj)) {
+          trap_t <- if (j == 1L || j == n_tau) 0.5 else 1
+          w_u <- exp(col_j - mj) * trap_mu * trap_t
+          shrink_by_tau[, j] <- rep.int(sum(mu * w_u), k)
+        }
       } else {
         kernel <- stats::dnorm(distance,sd=t) * g$spacing
         kernel[ends,] <- kernel[ends,] / 2
         mass <- ell %*% kernel
         logmass <- log(mass)
-        den <- pmax(mass,.Machine$double.xmin)
-        conditional[,,j] <- (moment %*% kernel)/den
-        edge[,,j] <- (ell[,ends,drop=FALSE] %*% kernel[ends,,drop=FALSE])/den
+        col_j <- joint[, j] + colSums(logmass)
+        joint[, j] <- col_j
+        mj <- max(col_j)
+        col_max[j] <- mj
+        if (is.finite(mj)) {
+          trap_t <- if (j == 1L || j == n_tau) 0.5 else 1
+          w_u <- exp(col_j - mj) * trap_mu * trap_t
+          den <- pmax(mass,.Machine$double.xmin)
+          shrink_by_tau[, j] <- as.vector(((moment %*% kernel) / den) %*% w_u)
+          edge_by_tau[, j] <- as.vector(((ell[,ends,drop=FALSE] %*% kernel[ends,,drop=FALSE]) / den) %*% w_u)
+        }
       }
     } else {
-      v <- studies$SE^2+t^2
-      difference <- outer(studies$Estimate,mu,"-")
-      logmass <- -0.5*(log(v)+difference^2/v)
-      conditional[,,j] <- matrix(mu,k,length(mu),byrow=TRUE) + difference*(t^2/v)
+      v <- se_sq + t^2
+      logmass <- -0.5 * (log(v) + diff_sq / v)
+      joint[, j] <- joint[, j] + colSums(logmass)
     }
-    joint[,j] <- joint[,j] + colSums(logmass)
   }
   if (!any(is.finite(joint))) return(fail("grid_has_no_posterior_mass"))
-  density <- exp(joint-max(joint))
+  j_max <- max(joint)
+  density <- exp(joint - j_max)
   weights <- density
-  weights[c(1L,length(mu)),] <- weights[c(1L,length(mu)),]/2
-  weights[,c(1L,length(tau))] <- weights[,c(1L,length(tau))]/2
-  weights <- weights/sum(weights)
+  weights[c(1L, n_mu),] <- weights[c(1L, n_mu),]/2
+  weights[,c(1L, n_tau)] <- weights[,c(1L, n_tau)]/2
+  z_sum <- sum(weights)
+  weights <- weights / z_sum
   pm <- rowSums(weights)
   pt <- colSums(weights)
-  shrink <- as.vector(matrix(conditional,k) %*% as.vector(weights))
-  if (sum(pm[c(1L,length(mu))])+pt[length(tau)] > 0.001 ||
-      (ipd && max(matrix(edge,k) %*% as.vector(weights)) > 0.001))
+  if (ipd) {
+    scale_j <- ifelse(is.finite(col_max), exp(col_max - j_max) / z_sum, 0)
+    shrink <- as.vector(shrink_by_tau %*% scale_j)
+    edge_mass <- as.vector(edge_by_tau %*% scale_j)
+  } else {
+    mu_w_tau <- as.vector(crossprod(mu, weights))
+    shrink <- numeric(k)
+    for (j in seq_len(n_tau)) {
+      t_sq <- tau[j]^2
+      w_s <- t_sq / (se_sq + t_sq)
+      shrink <- shrink + (1 - w_s) * mu_w_tau[j] + w_s * (studies$Estimate * pt[j])
+    }
+  }
+  if (sum(pm[c(1L, n_mu)])+pt[n_tau] > 0.001 ||
+      (ipd && max(edge_mass) > 0.001))
     return(fail("grid_boundary_mass"))
   if (sum(pm >= max(pm)*exp(-0.5)) < 3L ||
       sum(pt >= max(pt)*exp(-0.5)) < 2L) return(fail("population_grid_resolution"))
@@ -195,40 +273,100 @@ simulate_meta_design <- function(studies, nsim=100L, ipd_studies=nrow(studies),
   set.seed(seed,kind="L'Ecuyer-CMRG",normal.kind="Inversion",sample.kind="Rejection")
   streams <- get(".Random.seed",.GlobalEnv)
   g <- meta_grid(steps,spacing,limits)
+  templates <- lapply(seq_len(k), function(s) {
+    meta_study_template(studies$persons[s], studies$raters[s], studies$raters_per_response[s])
+  })
+  design_keys <- paste(studies$persons, studies$raters, studies$raters_per_response, sep = ":")
+  design_groups <- split(seq_len(k), design_keys)
+  t_names <- paste0("t", seq_len(2L * length(steps) + 1L) - 1L)
   runs <- details <- vector("list",nsim)
-  for (i in seq_len(nsim)) {
-    assign(".Random.seed",streams,envir=.GlobalEnv)
-    streams <- parallel::nextRNGStream(streams)
-    d <- do.call(rbind,lapply(seq_len(k), function(s) meta_study(studies[s,],steps,mu,tau,rater_sd)))
-    # An exponential race samples without replacement; one SD increases the
-    # selection weight by exp(1). The same uniforms define both selection rules.
-    priority <- log(stats::rexp(k))
-    d$LogRetrievalTime <- priority
-    if (selection=="effect_related" && tau>0) priority <- priority - (d$Truth-mu)/tau
-    subset <- sort(order(priority)[seq_len(ipd_studies)])
-    d$IPD <- seq_len(k) %in% subset
-    d$Study <- seq_len(k)
-    d$Replicate <- i
-    sets <- list(AD_all=seq_len(k), AD_subset=subset, IPD_subset=subset)
-    records <- vector("list",length(sets))
-    for (j in seq_along(sets)) {
-      ix <- sets[[j]]
-      method <- names(sets)[j]
-      posterior <- if (j==2L && length(ix)==k) all_ad else
-        meta_posterior(d[ix,],if (j==3L) "IPD" else "AD",g,prior_sd,level)
-      if (j==1L) all_ad <- posterior
-      col <- paste0(method,"_study_mean")
-      d[[col]] <- NA_real_
-      d[[col]][ix] <- posterior$study
-      records[[j]] <- data.frame(Replicate=i,Method=method,K=length(ix),Status=posterior$status,
-        Mu=posterior$mu[1L],MuLower=posterior$mu[2L],MuUpper=posterior$mu[3L],
-        Tau=posterior$tau[1L],TauLower=posterior$tau[2L],TauUpper=posterior$tau[3L])
+  chunk_sz <- if (is.null(progress)) nsim else max(1L, as.integer(ceiling(nsim / 10)))
+
+  for (w_start in seq.int(1L, nsim, by = chunk_sz)) {
+    w_idx <- seq.int(w_start, min(nsim, w_start + chunk_sz - 1L))
+    w_len <- length(w_idx)
+    draws_wave <- vector("list", w_len)
+    prio_wave <- vector("list", w_len)
+    for (b in seq_len(w_len)) {
+      assign(".Random.seed",streams,envir=.GlobalEnv)
+      streams <- parallel::nextRNGStream(streams)
+      draws_wave[[b]] <- lapply(seq_len(k), function(s) {
+        meta_study_draw(templates[[s]], steps, mu, tau, rater_sd)
+      })
+      # An exponential race samples without replacement; one SD increases the
+      # selection weight by exp(1). The same uniforms define both selection rules.
+      prio_wave[[b]] <- log(stats::rexp(k))
     }
-    runs[[i]] <- do.call(rbind,records)
-    details[[i]] <- d
-    if (!is.null(progress)) progress(i, nsim, "Meta-analysis replications processed")
+
+    fit_grid <- matrix(vector("list", k * w_len), nrow = k, ncol = w_len)
+    for (s_ids in design_groups) {
+      tmpl_g <- templates[[s_ids[1L]]]
+      s_mat <- matrix(0L, nrow = 2L * tmpl_g$pairs, ncol = length(s_ids) * w_len)
+      col_pos <- 0L
+      for (b in seq_len(w_len)) {
+        for (s in s_ids) {
+          col_pos <- col_pos + 1L
+          s_mat[, col_pos] <- draws_wave[[b]][[s]]$scores
+        }
+      }
+      g_fits <- meta_fit_group(tmpl_g, s_mat, steps)
+      col_pos <- 0L
+      for (b in seq_len(w_len)) {
+        for (s in s_ids) {
+          col_pos <- col_pos + 1L
+          fit_grid[[s, b]] <- g_fits[[col_pos]]
+        }
+      }
+    }
+
+    for (b in seq_len(w_len)) {
+      i <- w_idx[b]
+      dr_b <- draws_wave[[b]]
+      ft_b <- fit_grid[, b]
+      cnt_mat <- do.call(rbind, lapply(dr_b, `[[`, "counts"))
+      colnames(cnt_mat) <- t_names
+      d <- cbind(
+        data.frame(
+          Truth = vapply(dr_b, `[[`, numeric(1), "truth"),
+          Estimate = vapply(ft_b, `[[`, numeric(1), "estimate"),
+          SE = vapply(ft_b, `[[`, numeric(1), "se"),
+          ADStatus = vapply(ft_b, `[[`, character(1), "status"),
+          Converged = vapply(ft_b, `[[`, logical(1), "converged"),
+          Pairs = vapply(dr_b, `[[`, integer(1), "pairs"),
+          InformativePairs = vapply(dr_b, `[[`, integer(1), "informative"),
+          BTotal = vapply(dr_b, `[[`, integer(1), "b_total"),
+          stringsAsFactors = FALSE
+        ),
+        as.data.frame(cnt_mat)
+      )
+      priority <- prio_wave[[b]]
+      d$LogRetrievalTime <- priority
+      if (selection=="effect_related" && tau>0) priority <- priority - (d$Truth-mu)/tau
+      subset <- sort(order(priority)[seq_len(ipd_studies)])
+      d$IPD <- seq_len(k) %in% subset
+      d$Study <- seq_len(k)
+      d$Replicate <- i
+      sets <- list(AD_all=seq_len(k), AD_subset=subset, IPD_subset=subset)
+      records <- vector("list",length(sets))
+      for (j in seq_along(sets)) {
+        ix <- sets[[j]]
+        method <- names(sets)[j]
+        posterior <- if (j==2L && length(ix)==k) all_ad else
+          meta_posterior(d[ix,],if (j==3L) "IPD" else "AD",g,prior_sd,level)
+        if (j==1L) all_ad <- posterior
+        col <- paste0(method,"_study_mean")
+        d[[col]] <- NA_real_
+        d[[col]][ix] <- posterior$study
+        records[[j]] <- data.frame(Replicate=i,Method=method,K=length(ix),Status=posterior$status,
+          Mu=posterior$mu[1L],MuLower=posterior$mu[2L],MuUpper=posterior$mu[3L],
+          Tau=posterior$tau[1L],TauLower=posterior$tau[2L],TauUpper=posterior$tau[3L])
+      }
+      runs[[i]] <- fast_rbind_dfs(records)
+      details[[i]] <- d
+      if (!is.null(progress)) progress(i, nsim, "Meta-analysis replications processed")
+    }
   }
-  runs <- do.call(rbind,runs)
+  runs <- fast_rbind_dfs(runs)
   summarize <- function(r,target,truth) {
     estimate <- r[[target]]
     lo <- r[[paste0(target,"Lower")]]
@@ -237,7 +375,7 @@ simulate_meta_design <- function(studies, nsim=100L, ipd_studies=nrow(studies),
     covered <- ok & lo<=truth & hi>=truth
     width <- hi-lo
     met <- ok & width/2<=target_half_width
-    rate_se <- function(p,n) if (n) sqrt(p*(1-p)/n) else NA_real_
+    rate_se <- function(p,n) if (n>1L) sqrt(p*(1-p)/n) else NA_real_
     err <- estimate-truth
     data.frame(Method=r$Method[1L],Target=target,Truth=truth,K=r$K[1L],Planned=nrow(r),
       Provided=sum(ok),Covered=sum(covered),ProvisionRate=mean(ok),ProvisionMCSE=rate_se(mean(ok),nrow(r)),
@@ -267,7 +405,7 @@ simulate_meta_design <- function(studies, nsim=100L, ipd_studies=nrow(studies),
                MeanAbsoluteMuDifference=finite_mean(abs(p$MuDifference)),
                MeanWidthDifference=finite_mean(p$WidthDifference),WidthDifferenceMCSE=mcse(p$WidthDifference))))
   list(summary=summary,replicates=runs,paired=paired,paired_summary=paired_summary,
-       studies=do.call(rbind,details),settings=list(design=studies[cols],mu=mu,tau=tau,
+       studies=fast_rbind_dfs(details),settings=list(design=studies[cols],mu=mu,tau=tau,
        ipd_studies=ipd_studies,selection=selection,steps=steps,rater_sd=rater_sd,
        prior_sd=prior_sd,level=level,target_half_width=target_half_width,seed=seed,
        nsim=nsim,spacing=spacing,limits=limits,mfrmr=as.character(utils::packageVersion("mfrmr"))))

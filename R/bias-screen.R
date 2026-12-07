@@ -10,11 +10,13 @@ validate_bias_target <- function(target, design) {
     stop("The selected Rater x Criterion cell must be scheduled in at least one candidate.", call. = FALSE)
 }
 
-screen_bias_cells <- function(fit, missing_steps, family, target) {
+screen_bias_cells <- function(fit, missing_steps, family, target, target_row = NULL) {
   out <- list(status = "complete", min_p = NA_real_, min_holm = NA_real_,
               target_p = NA_real_, target_holm = NA_real_)
   if (inherits(fit, "error")) {
     out$status <- conditionMessage(fit)
+  } else if (!is.null(fit$error) && nzchar(fit$error)) {
+    out$status <- "fit_error"
   } else if (!isTRUE(fit$readiness$ready)) {
     out$status <- "inference_not_ready"
   } else if (missing_steps > 0L) {
@@ -28,19 +30,26 @@ screen_bias_cells <- function(fit, missing_steps, family, target) {
       return(out)
     }
     levels <- fit$encoding$facet_levels
-    tests <- data.frame(Rater = levels$Rater[tab$LevelA_Index],
-                        Criterion = levels$Criterion[tab$LevelB_Index], p = tab$pValue)
-    cells <- merge(family, tests, by = c("Rater", "Criterion"), all.x = TRUE, sort = FALSE)
-    if (nrow(cells) != nrow(family) || any(!is.finite(cells$p))) {
+    r_idx <- match(family$Rater, levels$Rater)
+    c_idx <- match(family$Criterion, levels$Criterion)
+    if (anyNA(r_idx) || anyNA(c_idx)) {
       out$status <- "incomplete_test_family"
       return(out)
     }
-    holm <- stats::p.adjust(cells$p, "holm")
-    i <- which(cells$Rater == target$rater & cells$Criterion == target$criterion)
-    out$min_p <- min(cells$p)
+    p_mat <- matrix(NA_real_, nrow = length(levels$Rater), ncol = length(levels$Criterion))
+    p_mat[cbind(tab$LevelA_Index, tab$LevelB_Index)] <- tab$pValue
+    p_vals <- p_mat[cbind(r_idx, c_idx)]
+    if (length(p_vals) != nrow(family) || any(!is.finite(p_vals))) {
+      out$status <- "incomplete_test_family"
+      return(out)
+    }
+    holm <- stats::p.adjust(p_vals, "holm")
+    i <- if (!is.null(target_row)) target_row else
+      which(family$Rater == target$rater & family$Criterion == target$criterion)
+    out$min_p <- min(p_vals)
     out$min_holm <- min(holm)
     if (length(i)) {
-      out$target_p <- cells$p[i]
+      out$target_p <- p_vals[i]
       out$target_holm <- holm[i]
     } else out$status <- "target_not_scheduled"
   }

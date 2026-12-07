@@ -236,6 +236,17 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   method_use <- if (nrow(cond_row) && "Method" %in% names(cond_row)) cond_row$Method[1L] else st$method[1L]
   pop_mode <- if (method_use == "MML") st$mml_population else "not_applicable"
 
+  use_testlet <- identical(st$halo_remedy, "testlet_mml") && method_use == "MML"
+  replay_ids <- replicate
+  batch <- use_testlet && !is.null(run$TestletBatchStart) && !is.na(run$TestletBatchStart)
+  legacy <- use_testlet && is.null(run$TestletBatchStart)
+  if (batch || legacy) {
+    design_runs <- runs[runs$Design == design, , drop = FALSE]
+    prefix <- design_runs[seq_len(match(replicate, design_runs$Replicate)), , drop = FALSE]
+    if (batch) prefix <- prefix[which(prefix$TestletBatchStart == run$TestletBatchStart), , drop = FALSE]
+    replay_ids <- prefix$Replicate
+  }
+  last <- length(replay_ids)
   d_raw <- designs[[design]]
   d <- d_raw[do.call(order, c(d_raw, list(method = "radix"))), , drop = FALSE]
   rownames(d) <- NULL
@@ -253,6 +264,11 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   rownames(combined) <- NULL
   people <- sort(unique(combined$Person), method = "radix")
   all_raters <- sort(unique(combined$Rater), method = "radix")
+  ab_mean_use <- if (length(st$ability_mean) == 1L && is.null(names(st$ability_mean))) {
+    as.numeric(st$ability_mean)
+  } else {
+    unname(st$ability_mean[people])
+  }
 
   ctx_only_sev <- numeric(nrow(combined))
   for (f in context_facets) {
@@ -297,8 +313,8 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
     idx <- match(key_fn(d), key_fn(combined))
     gen <- simulation_stream_draws(
       combined, people, all_raters, criteria_sorted,
-      ids = replicate, seed = seed_use,
-      ability_mean = st$ability_mean, ability_sd = st$ability_sd,
+      ids = replay_ids, seed = seed_use,
+      ability_mean = ab_mean_use, ability_sd = st$ability_sd,
       severity = cell_sev, steps = steps_mat, rating_min = st$rating_min,
       cell_missing = st$cell_missing, rater_dropout = st$rater_dropout,
       context_keys = ctx_keys, context_levels = ctx_levels,
@@ -312,42 +328,60 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
       context_severity = ctx_only_sev
     )
     obs <- if (isTRUE(simulation$randomization$candidate_workload) && !is.null(gen$candidate_observed)) {
-      gen$candidate_observed[[1L]][, 1L]
-    } else gen$observed[idx, 1L]
-    dat <- d[obs, , drop = FALSE]
-    dat$Score <- if (is.null(gen$candidate_scores)) gen$scores[idx[obs], 1L] else gen$candidate_scores[[1L]][obs, 1L]
+      gen$candidate_observed[[1L]]
+    } else gen$observed[idx, , drop = FALSE]
+    scores <- if (is.null(gen$candidate_scores)) gen$scores[idx, , drop = FALSE] else gen$candidate_scores[[1L]]
   } else if (!is.null(simulation$provenance$rng_initial)) {
+    check_normal_rng(simulation$provenance$rng_kind)
     old_kind <- RNGkind()
+    check_normal_rng(old_kind)
     had_seed <- exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)
     old_seed <- if (had_seed) get(".Random.seed", envir = .GlobalEnv) else NULL
     on.exit({
       do.call(RNGkind, as.list(old_kind))
-      if (had_seed) assign(".Random.seed", old_seed, envir = .GlobalEnv)
+      if (had_seed) assign(".Random.seed", old_seed, envir = .GlobalEnv) else
+        if (exists(".Random.seed", envir = .GlobalEnv, inherits = FALSE)) rm(".Random.seed", envir = .GlobalEnv)
     })
     do.call(RNGkind, as.list(simulation$provenance$rng_kind))
     assign(".Random.seed", simulation$provenance$rng_initial, envir = .GlobalEnv)
     nsim_tot <- st$nsim
-    ab <- matrix(stats::rnorm(as.double(length(people)) * nsim_tot, mean = st$ability_mean, sd = st$ability_sd),
+    ab <- matrix(stats::rnorm(as.double(length(people)) * nsim_tot,
+                              mean = rep(ab_mean_use, length.out = length(people)), sd = st$ability_sd),
                  nrow = length(people))
     p_idx <- match(combined$Person, people)
-    rep_pos <- match(replicate, st$replicate_ids)
-    sc_col <- integer(nrow(combined))
-    for (ii in seq_len(rep_pos)) {
+    rep_pos <- match(replay_ids, st$replicate_ids)
+    sc_cols <- matrix(0L, nrow(combined), last)
+    for (ii in seq_len(max(rep_pos))) {
       eta <- ab[p_idx, ii] - cell_sev
-      sc_col <- draw_rating_scale(eta, if (shared_steps) st$thresholds else steps_mat[step_owner_keys, , drop = FALSE]) + st$rating_min
+      draw <- draw_rating_scale(eta, if (shared_steps) st$thresholds else steps_mat[step_owner_keys, , drop = FALSE]) + st$rating_min
+      j <- match(ii, rep_pos)
+      if (!is.na(j)) sc_cols[, j] <- draw
     }
     levels_map <- lapply(combined, unique)
     key_fn <- function(df) do.call(paste, Map(match, df, levels_map))
     idx <- match(key_fn(d), key_fn(combined))
-    dat <- d
-    dat$Score <- sc_col[idx]
+    obs <- matrix(TRUE, nrow(d), last)
+    scores <- sc_cols[idx, , drop = FALSE]
   } else {
     stop("Cannot replay replicate without stored `seed` or `rng_initial`.", call. = FALSE)
   }
 
-  if (!nrow(dat)) stop("Selected replicate has zero observed ratings.", call. = FALSE)
   n_steps <- ncol(steps_mat)
   rating_max <- st$rating_min + n_steps
+  rating_min <- st$rating_min
+  if (identical(st$halo_remedy, "bundle_sum")) {
+    bundle <- collapse_criteria_bundle(d, as.matrix(scores), as.matrix(obs), rating_min, rating_max)
+    d <- bundle$design
+    scores <- bundle$score_mat
+    obs <- bundle$obs_mat
+    all_nonperson_facets <- setdiff(all_nonperson_facets, "Criterion")
+    rating_min <- bundle$rating_min
+    rating_max <- bundle$rating_max
+  }
+  keep <- obs[, last]
+  dat <- d[keep, , drop = FALSE]
+  dat$Score <- scores[keep, last]
+  if (!nrow(dat)) stop("Selected replicate has zero observed ratings.", call. = FALSE)
   anc_df <- if (!is.null(st$rater_anchors)) {
     keep_a <- intersect(names(st$rater_anchors), unique(dat$Rater))
     if (length(keep_a)) data.frame(Facet = "Rater", Level = keep_a,
@@ -355,6 +389,37 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   } else NULL
 
   population <- mml_fit_population(pop_mode, st$mml_fixed_sd)
+
+  if (use_testlet) {
+    tst <- testlet_population(pop_mode, population)
+    args <- list(person = "Person", testlet = st$testlet_facets, facets = all_nonperson_facets,
+                 score = "Score", model = st$model, step_facet = st$step_facet,
+                 rating_min = rating_min, rating_max = rating_max, anchors = anc_df,
+                 fixed_population_mean = tst$mean, fixed_person_variance = tst$var, verify_quadrature = FALSE)
+    fit_batch <- function(cols) {
+      fits <- do.call(getExportedValue("mfrmr", "mfrm_testlet_batch_fit"),
+                      c(list(data = d, score_matrix = scores[, cols, drop = FALSE]), args))
+      fits[[length(fits)]]
+    }
+    if (batch) return(fit_batch(seq_len(last)))
+    fit <- do.call(getExportedValue("mfrmr", "fit_mfrm_testlet"), c(list(data = dat), args))
+    if (!legacy) return(fit)
+    # Older results lack the batch boundary. Confirm a reconstructed fit against saved parameters.
+    matches <- function(f) {
+      isTRUE(all.equal(unname(c(f$population_mean, sqrt(f$person_variance), f$testlet_variance)),
+                       unname(c(run$PopulationMean, run$PopulationSD, run$TestletVariance1,
+                                if (length(f$testlet_variance) == 2L) run$TestletVariance2)), tolerance = 1e-9))
+    }
+    if (matches(fit)) return(fit)
+    complete <- which(colSums(obs) == nrow(d))
+    if (last %in% complete) {
+      for (first in seq_along(complete)) {
+        fit <- fit_batch(complete[first:length(complete)])
+        if (matches(fit)) return(fit)
+      }
+    }
+    stop("The saved testlet fit could not be reproduced from its recorded parameters.", call. = FALSE)
+  }
 
   suppressWarnings(mfrmr::fit_mfrm(
     data = dat,
@@ -366,9 +431,10 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
     person_score = if (st$person_score %in% c("auto", "EAP", "WLE")) st$person_score else "auto",
     step_facet = st$step_facet,
     anchors = anc_df,
+    bias_facets = if (!is.null(st$bias_target)) c("Rater", "Criterion"),
     population_formula = population$formula,
     population_sd = population$sd,
-    rating_min = st$rating_min,
+    rating_min = rating_min,
     rating_max = rating_max
   ))
 }
@@ -388,7 +454,7 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
   type <- match.arg(type)
   palette <- match.arg(palette)
 
-  fit <- if (inherits(x, "mfrm_fit")) {
+  fit <- if (inherits(x, c("mfrm_fit", "mfrm_testlet"))) {
     x
   } else if (inherits(x, "mfrmplanr_simulation")) {
     fit_design_replicate(x, design = design, replicate = replicate)
@@ -396,7 +462,16 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
     stop("`x` must be an 'mfrmplanr_simulation' or 'mfrm_fit' object.", call. = FALSE)
   }
 
-  if (type == "dstudy_frontier") {
+  if (inherits(fit, "mfrm_testlet")) {
+    if (!type %in% c("wright", "persons")) {
+      stop("Testlet fits support the Wright map and person estimates for representative plots.", call. = FALSE)
+    }
+    locations <- data.frame(Facet = "Person", Level = fit$person$Person, Estimate = fit$person$Estimate)
+    if (type == "wright") locations <- rbind(locations, fit$facets[c("Facet", "Level", "Estimate")])
+    p <- ggplot2::ggplot(locations, ggplot2::aes(x = Facet, y = Estimate)) +
+      ggplot2::geom_point(alpha = 0.55, colour = mfrmplanr_palette(1L, palette)) +
+      ggplot2::labs(x = NULL, y = "Location (logits)", title = "Random-testlet MML")
+  } else if (type == "dstudy_frontier") {
     dat <- fit$encoding$retained_data
     facets <- fit$encoding$base_facets
     wf <- mfrmr::mfrm_workflow(dat, person = "Person", facets = facets, score = "Score")
@@ -411,3 +486,5 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
   if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
   p
 }
+
+utils::globalVariables(c("Facet", "Estimate"))
