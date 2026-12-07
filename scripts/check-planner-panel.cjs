@@ -93,7 +93,19 @@ async function checkPanel(engine, url) {
       "env <- new.env(parent = globalenv()); pdf(tempfile(fileext = '.pdf'))",
       "source(args[2L], local = env)",
       "rep_p <- subset(summary(env$simulation, type = 'contrasts', tolerance = 0.30), Contrast == 'Panel_B_minus_A')",
-      "stopifnot(nrow(csv_p) == 8L, isTRUE(all.equal(csv_p, rep_p, check.attributes = FALSE, tolerance = 1e-12)))"
+      "stopifnot(nrow(csv_p) == 8L, nrow(rep_p) == 8L, identical(names(csv_p), names(rep_p)))",
+      // The fitted continuous quantities can differ slightly across WebAssembly and native BLAS.
+      "fitted <- c('Bias', 'RMSE', 'MeanHalfWidth', 'MeanWidth', 'WidthMCSE', 'MedianSE', 'PlanningConstantC')",
+      "other <- setdiff(names(rep_p), fitted)",
+      "agreement <- all.equal(csv_p[other], rep_p[other], check.attributes = FALSE, tolerance = 1e-12)",
+      "if (!isTRUE(agreement)) stop(paste(agreement, collapse = ', '))",
+      "for (column in fitted) {",
+      "  x <- csv_p[[column]]; y <- rep_p[[column]]",
+      "  if (!identical(is.na(x), is.na(y))) stop('Missing values differ in ', column)",
+      "  delta <- abs(x[!is.na(x)] - y[!is.na(y)])",
+      "  if (any(!is.finite(delta)) || any(delta > sqrt(.Machine$double.eps)))",
+      "    stop(sprintf('%s differs by up to %.12g', column, max(delta)))",
+      "}"
     ].join("\n"), csvPath, await dlR.path()]);
 
     // Random rater panel + panel_gap must block script export and simulation until switched back to Fixed:
