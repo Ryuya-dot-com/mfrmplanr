@@ -68,8 +68,21 @@ stopifnot(pred$P_Connected[1L] == 0,
 
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   pg <- plot(bn_gen)
-  pr <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"))
+  pr <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r)
   stopifnot(inherits(pg, "ggplot"), inherits(pr, "ggplot"))
+  for (p in list(pg, pr)) {
+    stopifnot(is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption))
+  }
+  notes <- attr(pr, "mfrmplanr_notes")
+  stopifnot(any(grepl("Criterion", attr(pg, "mfrmplanr_notes"))),
+            any(grepl(paste("Candidate:", comp_r$overview$Design[1L]), notes, fixed = TRUE)),
+            any(grepl("CalibrationReady=not_ready", notes, fixed = TRUE)),
+            any(grepl("Heuristic prior", notes)))
+  if (requireNamespace("plotly", quietly = TRUE)) {
+    w <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r,
+              interactive = TRUE)
+    stopifnot(is.null(w$x$layout$title), identical(attr(w, "mfrmplanr_notes"), notes))
+  }
   ggplot2::ggplot_build(pg)
   ggplot2::ggplot_build(pr)
 }
@@ -98,4 +111,76 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
   for (nd in names(q_post$marginals)) {
     stopifnot(abs(sum(q_post$marginals[[nd]]) - 1) < 1e-12)
   }
+}
+
+# Panel-level risk is the probability of at least one whole-rater dropout.
+rates <- c(low = .02, moderate = .08, high = .22)
+risk <- bn_operational_risk(rates, c(0, 0, 0), workload_limit = 6)
+g <- create_candidate_grid(c(11, 24), 6, topology = "spiral")
+prob <- predict_design_risk(g, risk)$P_RaterDropout
+for (i in seq_along(g$designs)) {
+  load <- table(unique(g$designs[[i]][c("Person", "Rater")])$Rater)
+  expected <- 1 - prod(1 - rates[1L + (load > 3.9) + (load > 6)])
+  q <- query_bn_risk(risk, comparison = g, design = names(g$designs)[i])
+  stopifnot(abs(prob[i] - expected) < 1e-12, abs(q$marginals$RaterDropout["present"] - expected) < 1e-12)
+}
+
+cpt <- risk$cpts$RaterDropout
+for (values in list(c(1.1, -.1), c(.4, .4), c(NA, .2))) {
+  bad <- cpt
+  bad[, 1L] <- values
+  stopifnot(inherits(try(bn_operational_risk(custom_cpts = list(RaterDropout = bad)), silent = TRUE), "try-error"))
+}
+bad <- cpt[2:1, , drop = FALSE]
+stopifnot(inherits(try(bn_operational_risk(custom_cpts = list(RaterDropout = bad)), silent = TRUE), "try-error"))
+cpt["present", ] <- .4
+cpt["none", ] <- .6
+panel_prior <- bn_operational_risk(custom_cpts = list(RaterDropout = cpt))
+stopifnot(all(abs(predict_design_risk(g, panel_prior)$P_RaterDropout - .4) < 1e-12))
+
+if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") >= "0.4.0") {
+  grid <- function(n, k = 2L) create_candidate_grid(n, 6, sprintf("Cr%02d", 1:4),
+    topology = "spiral", raters_per_examinee = k)
+  simulate <- function(g, methods = "MML", risk = NULL, n = 1L, ...) {
+    p <- make_planning_parameters(g)
+    simulate_rating_designs(g, p$thresholds, p$rater_severity, p$criterion_difficulty,
+      rating_min = p$rating_min, seed = 2026L, nsim = n, method = methods, bn_risk = risk, ...)
+  }
+  zero_one <- bn_operational_risk(c(0, 0, 1), c(0, 0, 0))
+  drift <- bn_generating_model(workload_drift = .3, fatigue_noise_sd = .12)
+  solo <- simulate(grid(30), risk = zero_one)
+  both <- simulate(grid(c(30, 90)), risk = zero_one, bn_model = drift, keep_scores = TRUE)
+  stopifnot(solo$replicates$ObservedRatingCells == 240L,
+            identical(both$replicates$ObservedRatingCells, c(240L, 0L)),
+            identical(both$replicates$DroppedRaters, c(0L, 6L)))
+  score <- both$scores[both$scores$Design == both$replicates$Design[1L], ]
+  replay <- fit_design_replicate(both)
+  stopifnot(all(is.finite(score$Estimate)),
+            max(abs(score$Estimate - both$replicates$TruthLocationShift[1L] -
+              coef(replay, type = "person")[paste0("Person:", score$Person)])) < 1e-6)
+  excluded <- fit_bn_from_simulation(simulate(grid(30, 1L), n = 15L))
+  stopifnot(excluded$n_observations == 0L, all(vapply(excluded$empirical_counts, sum, numeric(1)) == 0))
+  a <- simulate(grid(30), n = 15L)
+  b <- simulate(grid(30), methods = c("MML", "JML"), n = 15L)
+  single <- fit_bn_from_simulation(a)
+  joint <- fit_bn_from_simulation(b)
+  stopifnot(identical(single$empirical_counts$RaterDropout, joint$empirical_counts$RaterDropout),
+            identical(single$cpts$RaterDropout, joint$cpts$RaterDropout), joint$n_observations == 15L,
+            "Estimator" %in% joint$nodes$CalibrationReady$parents,
+            "Estimator" %in% joint$nodes$TargetPrecisionMet$parents)
+  for (method in c("MML", "JML")) {
+    separate <- if (method == "MML") single else fit_bn_from_simulation(simulate(grid(30), methods = method, n = 15L))
+    stopifnot(isTRUE(all.equal(unname(joint$cpts$CalibrationReady[, , , method]),
+                               unname(separate$cpts$CalibrationReady))),
+              isTRUE(all.equal(unname(joint$cpts$TargetPrecisionMet[, , , , method]),
+                               unname(separate$cpts$TargetPrecisionMet))))
+  }
+  r <- summary(a, type = "ranking")
+  stopifnot(r$Tier == "Borderline", r$UsableRate == 1,
+            abs(r$UsableLower - .025^(1/15)) < 1e-12, r$UsableUpper == 1)
+  # A missed rating is not evidence that a rater dropped out.
+  lost <- simulate(grid(30), cell_missing = 1)
+  post_lost <- fit_bn_from_simulation(lost)
+  stopifnot(lost$replicates$ObservedRaters == 0, lost$replicates$DroppedRaters == 0L,
+            post_lost$empirical_counts$RaterDropout[1L, 1L] == 1L)
 }

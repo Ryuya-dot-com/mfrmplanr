@@ -39,14 +39,14 @@ plot_representative_fit(x, design = NULL, replicate = 1L,
 \item{type}{Plot view passed to \pkg{mfrmr}.}
 \item{theta_range, theta_points}{Ability grid passed to \code{mfrmr::compute_information()}.}
 \item{simulation}{Result of \code{simulate_rating_designs()}.}
-\item{replicate}{Simulated replicate ID to replay.}
-\item{x}{An \code{mfrmplanr_simulation} or \code{mfrm_fit} object.}
+\item{replicate}{Recorded integer replicate ID to replay. An excluded design or replication with no attempted calibration reports its original exclusion reason.}
+\item{x}{An \code{mfrmplanr_simulation} or fitted \code{mfrm_fit} or \code{mfrm_testlet} object.}
 \item{d_study_grid}{Optional allocation grid when \code{type = "dstudy_frontier"}.}
 \item{palette, base_size, interactive}{Visual theme and optional \pkg{plotly} conversion.}
 \item{...}{Additional arguments forwarded to \pkg{mfrmr}'s \code{plot()} method.}
 }
 \value{
-\code{fit_design_replicate()} returns an \code{mfrm_fit} object.
+\code{fit_design_replicate()} replays the original calibration, including complete criterion bundles, testlet population constraints and the preceding score columns used for a batch warm start. It returns an \code{mfrm_fit} or, for hierarchical MML, an \code{mfrm_testlet}. Testlet plots support \code{"wright"} and \code{"persons"}.
 \code{plot_design_information()} and \code{plot_representative_fit()} return a
 \pkg{ggplot2} object or, when \code{interactive = TRUE}, a \pkg{plotly} widget.
 }

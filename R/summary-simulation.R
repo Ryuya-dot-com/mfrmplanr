@@ -1,15 +1,45 @@
 summary.mfrmplanr_simulation <- function(object,
-    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "bias"), ...) {
+    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "fair_average", "diagnostics", "bias", "fit_screen", "residual_pca"), ...) {
   type <- match.arg(type)
   if (type == "bias") return(summarize_bias_screen(object, ...))
+  if (type == "fit_screen") return(summarize_fit_screen(object, ...))
+  if (type == "diagnostics") return(summarize_simulation_diagnostics(object, ...))
   if (type == "precision") return(summary_precision(object, ...))
   if (type == "decisions") return(summarize_cut_decisions(object, ...))
   if (type == "ranking") return(rank_rating_designs(object, ...))
+  if (type == "contrasts") {
+    dots <- list(...)
+    sc_arg <- dots$scale
+    dots$scale <- NULL
+    sc_mode <- if (is.null(sc_arg)) "logit" else match.arg(sc_arg, c("logit", "reporting"))
+    c_rows <- contrast_rows_with_basis(object)
+    if (sc_mode == "reporting") {
+      c_rows <- logit_contrast_to_reporting_rows(c_rows, object)
+    }
+    res_ct <- do.call(summarize_rater_contrasts, c(list(c_rows), dots))
+    if (sc_mode == "reporting" && is.data.frame(res_ct) && nrow(res_ct) > 0L) {
+      res_ct$Scale <- "reporting_points"
+    }
+    return(res_ct)
+  }
   if (length(list(...))) {
-    stop("Additional summary arguments require type = 'decisions', 'precision', 'ranking', or 'bias'.",
+    stop("Additional summary arguments require type = 'contrasts', 'decisions', 'precision', 'ranking', 'bias', 'diagnostics', or 'fit_screen'.",
          call. = FALSE)
   }
-  if (type == "contrasts") return(summarize_rater_contrasts(object$contrast_intervals))
+  if (type == "residual_pca") {
+    rows <- object$diagnostics$residual_pca
+    if (is.null(rows)) stop("Request residual_pca when simulating to summarize PCA availability.", call. = FALSE)
+    groups <- simulation_groups(rows, c("Design", "Scope", "Facet"))
+    return(do.call(rbind, unname(lapply(groups, function(ix) {
+      r <- rows[ix, ]
+      ready_full <- r$FullPanel & r$InferenceReady %in% TRUE
+      data.frame(r[1L, c("Design", "Scope", "Facet", "PlannedLevels")],
+        Planned = nrow(r), Computed = sum(r$Computed), FullPanel = sum(r$FullPanel),
+        ReadyFullPanel = sum(ready_full), ComputedRate = mean(r$Computed),
+        FullPanelRate = mean(r$FullPanel), ReadyFullPanelRate = mean(ready_full), row.names = NULL)
+    }))))
+  }
+  if (type == "fair_average") return(fair_average_report(object))
   if (type == "overview") return(object$summary)
   if (type == "conditions") {
     if (is.null(object$conditions)) stop("This saved result has no conditions table.", call. = FALSE)
@@ -52,15 +82,24 @@ summary.mfrmplanr_simulation <- function(object,
   out
 }
 
+panel_is_fixed <- function(design, anchors) {
+  !is.null(design) && length(anchors) > 0L && all(design$Rater %in% anchors)
+}
+
 rank_rating_designs <- function(object,
                                 min_usable_rate = 0.90,
                                 min_person_r2 = NULL,
                                 max_person_rmse = NULL,
                                 max_rater_rmse = NULL,
-                                max_fair_rmse = NULL) {
+                                max_fair_rmse = NULL,
+                                min_fair_coverage = NULL,
+                                cut = NULL,
+                                cut_scale = c("fair", "person"),
+                                min_cut_accuracy = NULL) {
   if (!inherits(object, "mfrmplanr_simulation")) {
     stop("`object` must be an 'mfrmplanr_simulation' result.", call. = FALSE)
   }
+  cut_scale <- match.arg(cut_scale)
   check_bound <- function(val, nm, prob = FALSE) {
     if (!is.null(val) && (!is.numeric(val) || length(val) != 1L || !is.finite(val) ||
         val < 0 || (prob && val > 1))) {
@@ -73,6 +112,14 @@ rank_rating_designs <- function(object,
   check_bound(max_person_rmse, "max_person_rmse")
   check_bound(max_rater_rmse, "max_rater_rmse")
   check_bound(max_fair_rmse, "max_fair_rmse")
+  check_bound(min_fair_coverage, "min_fair_coverage", prob = TRUE)
+  check_bound(min_cut_accuracy, "min_cut_accuracy", prob = TRUE)
+  if (!is.null(min_cut_accuracy) && is.null(cut)) {
+    stop("Supply `cut` (numeric threshold) when setting `min_cut_accuracy`.", call. = FALSE)
+  }
+  cut_tbl <- if (!is.null(cut)) {
+    summarize_cut_decisions(object, cuts = as.numeric(cut)[1L], scale = cut_scale)
+  } else NULL
 
   s <- object$summary
   ov <- object$comparison$overview[match(s$Design, object$comparison$overview$Design), , drop = FALSE]
@@ -82,38 +129,82 @@ rank_rating_designs <- function(object,
     sqrt(pmax(0, usable_planned_rate * (1 - usable_planned_rate)) / s$Planned),
     NA_real_
   )
-  use_full_r2 <- "MeanPersonR2" %in% names(s) && any(is.finite(s$MeanPersonR2))
-  r2_val <- if ("MeanPartialPersonR2" %in% names(s)) {
-    ifelse(is.finite(s$MeanPersonR2), s$MeanPersonR2, s$MeanPartialPersonR2)
-  } else rep(NA_real_, nrow(s))
-
-  runs <- object$replicates
-  r2_mcse <- vapply(s$Design, function(dn) {
-    sub <- runs[runs$Design == dn, , drop = FALSE]
-    col <- if ("PersonR2" %in% names(sub) && any(is.finite(sub$PersonR2))) sub$PersonR2 else sub$PartialPersonR2
-    mcse(col)
-  }, numeric(1))
+  exact_interval <- function(count) vapply(seq_len(nrow(s)), function(i) {
+    if (s$Planned[i] == 0L || is.na(count[i])) return(c(NA_real_, NA_real_))
+    as.numeric(stats::binom.test(count[i], s$Planned[i])$conf.int)
+  }, numeric(2))
+  interval <- exact_interval(s$Usable)
+  panel_count <- s$RaterReplicates
+  if (is.null(panel_count)) panel_count <- vapply(s$Design, function(d)
+    sum(is.finite(object$replicates$RaterRMSE[object$replicates$Design == d])), integer(1))
+  fixed <- vapply(s$Design, function(d) panel_is_fixed(object$comparison$designs[[d]],
+    names(object$settings$rater_anchors)), logical(1))
+  panel_count[fixed] <- NA_integer_
+  panel_rate <- panel_count / s$Planned
+  panel_interval <- exact_interval(panel_count)
+  metric_count <- function(metric) {
+    if (!metric %in% names(object$replicates)) return(rep(NA_integer_, nrow(s)))
+    vapply(s$Design, function(d) sum(is.finite(object$replicates[[metric]][object$replicates$Design == d])), integer(1))
+  }
+  r2_count <- metric_count("PersonR2")
+  fair_count <- metric_count("FairRMSE")
+  r2_interval <- exact_interval(r2_count)
+  fair_interval <- exact_interval(fair_count)
+  r2_val <- if ("MeanPersonR2" %in% names(s)) s$MeanPersonR2 else rep(NA_real_, nrow(s))
+  r2_mcse <- if ("PersonR2MCSE" %in% names(s)) s$PersonR2MCSE else {
+    vapply(s$Design, function(d) mcse(object$replicates$PersonR2[object$replicates$Design == d]), numeric(1))
+  }
 
   rows <- lapply(seq_len(nrow(s)), function(i) {
     reasons <- character()
+    rater_target <- !is.null(max_rater_rmse) && !fixed[i]
+    if (isFALSE(ov$WithinBudget[i])) reasons <- c(reasons, "Rating budget exceeded")
+    if (isFALSE(ov$WithinRaterLimit[i])) reasons <- c(reasons, "Rater workload limit exceeded")
+    if (rater_target && !is.null(min_usable_rate) &&
+        (!is.finite(panel_rate[i]) || panel_rate[i] < min_usable_rate)) {
+      reasons <- c(reasons, "Low rater-panel evaluation rate")
+    }
+    if (!is.null(min_usable_rate)) {
+      if (!is.null(min_person_r2) && !isTRUE(r2_count[i] / s$Planned[i] >= min_usable_rate)) {
+        reasons <- c(reasons, "Low person r2 evaluation rate")
+      }
+      if (!is.null(max_fair_rmse) && !isTRUE(fair_count[i] / s$Planned[i] >= min_usable_rate)) {
+        reasons <- c(reasons, "Low Fair RMSE evaluation rate")
+      }
+    }
     if (!is.null(min_usable_rate) && (is.na(usable_planned_rate[i]) || usable_planned_rate[i] < min_usable_rate)) {
       reasons <- c(reasons, "Low usable rate")
     }
     if (!is.null(min_person_r2) && (is.na(r2_val[i]) || r2_val[i] < min_person_r2)) {
-      reasons <- c(reasons, "Low person r2")
+      reasons <- c(reasons, if (is.na(r2_val[i])) "Person r2 unavailable" else "Low person r2")
     }
     if (!is.null(max_person_rmse) && (is.na(s$MeanPersonRMSE[i]) || s$MeanPersonRMSE[i] > max_person_rmse)) {
-      reasons <- c(reasons, "High person RMSE")
+      reasons <- c(reasons, if (is.na(s$MeanPersonRMSE[i])) "Person RMSE unavailable" else "High person RMSE")
     }
-    if (!is.null(max_rater_rmse) && (is.na(s$MeanRaterRMSE[i]) || s$MeanRaterRMSE[i] > max_rater_rmse)) {
-      reasons <- c(reasons, "High rater RMSE")
+    if (rater_target && (is.na(s$MeanRaterRMSE[i]) || s$MeanRaterRMSE[i] > max_rater_rmse)) {
+      reasons <- c(reasons, if (is.na(s$MeanRaterRMSE[i])) "Rater RMSE unavailable" else "High rater RMSE")
     }
     if (!is.null(max_fair_rmse)) {
       if (!"MeanFairRMSE" %in% names(s)) {
         stop("`max_fair_rmse` requires a simulation run with `reference_plan`.", call. = FALSE)
       }
       if (is.na(s$MeanFairRMSE[i]) || s$MeanFairRMSE[i] > max_fair_rmse) {
-        reasons <- c(reasons, "High Fair RMSE")
+        reasons <- c(reasons, if (is.na(s$MeanFairRMSE[i])) "Fair RMSE unavailable" else "High Fair RMSE")
+      }
+    }
+    if (!is.null(min_fair_coverage)) {
+      if (!"MeanFairCoverage" %in% names(s)) {
+        stop("`min_fair_coverage` requires a simulation run with `reference_plan`.", call. = FALSE)
+      }
+      if (is.na(s$MeanFairCoverage[i]) || s$MeanFairCoverage[i] < min_fair_coverage) {
+        reasons <- c(reasons, if (is.na(s$MeanFairCoverage[i])) "Fair coverage unavailable" else "Low Fair CI coverage")
+      }
+    }
+    if (!is.null(min_cut_accuracy) && !is.null(cut_tbl)) {
+      c_row <- cut_tbl[cut_tbl$Design == s$Design[i], , drop = FALSE]
+      acc_i <- if (nrow(c_row)) c_row$Accuracy[1L] else NA_real_
+      if (is.na(acc_i) || acc_i < min_cut_accuracy) {
+        reasons <- c(reasons, if (is.na(acc_i)) "Cut accuracy unavailable" else "Low cut accuracy")
       }
     }
 
@@ -122,10 +213,13 @@ rank_rating_designs <- function(object,
       if (s$Planned[i] < 15L) {
         border_reasons <- c(border_reasons, "<15 reps")
       }
-      if (!is.null(min_usable_rate) && usable_planned_rate[i] < 1 &&
-          (!is.finite(usable_mcse[i]) || (usable_planned_rate[i] - 1.96 * usable_mcse[i] < min_usable_rate))) {
-        border_reasons <- c(border_reasons, "Usable MCSE")
+      if (!is.null(min_usable_rate) && interval[1L, i] < min_usable_rate) {
+        border_reasons <- c(border_reasons, "Usable 95% interval")
       }
+      if (!is.null(min_usable_rate) && !is.null(min_person_r2) && r2_count[i] != s$Usable[i] &&
+          r2_interval[1L, i] < min_usable_rate) border_reasons <- c(border_reasons, "Person r2 availability interval")
+      if (!is.null(min_usable_rate) && !is.null(max_fair_rmse) && fair_count[i] != s$Usable[i] &&
+          fair_interval[1L, i] < min_usable_rate) border_reasons <- c(border_reasons, "Fair RMSE availability interval")
       if (!is.null(min_person_r2) &&
           (!is.finite(r2_mcse[i]) || (r2_val[i] - 1.96 * r2_mcse[i] < min_person_r2))) {
         border_reasons <- c(border_reasons, "Person r2 MCSE")
@@ -134,13 +228,27 @@ rank_rating_designs <- function(object,
           (!is.finite(s$PersonMCSE[i]) || (s$MeanPersonRMSE[i] + 1.96 * s$PersonMCSE[i] > max_person_rmse))) {
         border_reasons <- c(border_reasons, "Person RMSE MCSE")
       }
-      if (!is.null(max_rater_rmse) &&
+      if (rater_target && !is.null(min_usable_rate) && panel_interval[1L, i] < min_usable_rate) {
+        border_reasons <- c(border_reasons, "Rater-panel 95% interval")
+      }
+      if (rater_target &&
           (!is.finite(s$RaterMCSE[i]) || (s$MeanRaterRMSE[i] + 1.96 * s$RaterMCSE[i] > max_rater_rmse))) {
         border_reasons <- c(border_reasons, "Rater RMSE MCSE")
       }
       if (!is.null(max_fair_rmse) &&
           (!is.finite(s$FairMCSE[i]) || (s$MeanFairRMSE[i] + 1.96 * s$FairMCSE[i] > max_fair_rmse))) {
         border_reasons <- c(border_reasons, "Fair RMSE MCSE")
+      }
+      if (!is.null(min_fair_coverage) && "FairCoverageMCSE" %in% names(s) &&
+          (!is.finite(s$FairCoverageMCSE[i]) || (s$MeanFairCoverage[i] - 1.96 * s$FairCoverageMCSE[i] < min_fair_coverage))) {
+        border_reasons <- c(border_reasons, "Fair coverage MCSE")
+      }
+      if (!is.null(min_cut_accuracy) && !is.null(cut_tbl)) {
+        c_row <- cut_tbl[cut_tbl$Design == s$Design[i], , drop = FALSE]
+        if (nrow(c_row) && (!is.finite(c_row$AccuracyMCSE[1L]) ||
+            c_row$Accuracy[1L] - 1.96 * c_row$AccuracyMCSE[1L] < min_cut_accuracy)) {
+          border_reasons <- c(border_reasons, "Cut accuracy MCSE")
+        }
       }
     }
 
@@ -149,11 +257,19 @@ rank_rating_designs <- function(object,
     decision_txt <- if (!pass) {
       paste(reasons, collapse = "; ")
     } else if (tier == "Borderline") {
-      paste0("Pass (Borderline: ", paste(border_reasons, collapse = ", "), ")")
+      paste0("Borderline (", paste(border_reasons, collapse = ", "), ")")
     } else {
       "Pass"
     }
 
+    if (!is.null(max_rater_rmse) && fixed[i]) {
+      if (is.null(min_person_r2) && is.null(max_person_rmse) && is.null(max_fair_rmse) &&
+          !isFALSE(ov$WithinBudget[i]) && !isFALSE(ov$WithinRaterLimit[i])) {
+        tier <- "Not applicable"
+        pass <- FALSE
+        decision_txt <- "All rater severities fixed"
+      } else decision_txt <- paste0(decision_txt, " (rater RMSE not applicable: all raters fixed)")
+    }
     data.frame(
       Design = s$Design[i],
       BaseDesign = if ("BaseDesign" %in% names(s)) s$BaseDesign[i] else s$Design[i],
@@ -164,8 +280,16 @@ rank_rating_designs <- function(object,
       RatingsPerRater = round(ov$RatingCells[i] / ov$Raters[i], 1),
       MaxEssaysPerRater = ov$MaxEssaysPerRater[i],
       PlannedReplicates = s$Planned[i],
+      UsableReplicates = s$Usable[i],
+      PersonR2Replicates = r2_count[i], FairReplicates = fair_count[i],
+      PersonR2PlannedLower = r2_interval[1L, i], PersonR2PlannedUpper = r2_interval[2L, i],
+      FairPlannedLower = fair_interval[1L, i], FairPlannedUpper = fair_interval[2L, i],
+      RaterReplicates = panel_count[i], RaterTargetApplicable = !fixed[i],
+      RaterPlannedRate = panel_rate[i],
+      RaterPlannedLower = panel_interval[1L, i], RaterPlannedUpper = panel_interval[2L, i],
       UsableRate = usable_planned_rate[i],
       UsableMCSE = usable_mcse[i],
+      UsableLower = interval[1L, i], UsableUpper = interval[2L, i],
       MeanPersonR2 = r2_val[i],
       PersonR2MCSE = r2_mcse[i],
       MeanPersonRMSE = s$MeanPersonRMSE[i],
@@ -182,7 +306,16 @@ rank_rating_designs <- function(object,
     )
   })
   out <- do.call(rbind, rows)
-  tier_rank <- match(out$Tier, c("Pass", "Borderline", "Shortfall"))
+  if (!is.null(min_fair_coverage) && "MeanFairCoverage" %in% names(s)) {
+    out$MeanFairCoverage <- s$MeanFairCoverage[match(out$Design, s$Design)]
+  }
+  if (!is.null(cut_tbl)) {
+    out$CutAccuracy <- cut_tbl$Accuracy[match(out$Design, cut_tbl$Design)]
+  }
+  pop_cols <- intersect(c("PopulationMode", "TruthPopulationMean", "TruthPopulationSD",
+                          "TruthWithinPersonSD", "AssumedPopulationSD"), names(s))
+  out[pop_cols] <- s[match(out$Design, s$Design), pop_cols, drop = FALSE]
+  tier_rank <- match(out$Tier, c("Pass", "Borderline", "Shortfall", "Not applicable"))
   ord <- order(
     tier_rank,
     out$RatingCells,
@@ -250,17 +383,22 @@ simulation_specification <- function(settings, designs) {
       method = settings$method,
       person_score = settings$person_score,
       population = settings$mml_population,
+      population_sd = settings$mml_fixed_sd,
+      se_type = settings$se_type %||% "model",
+      halo_remedy = settings$halo_remedy %||% "none",
+      testlet_facets = settings$testlet_facets,
       allow_partial = settings$allow_partial,
       anchors = settings$rater_anchors
     ),
     evaluation = list(
       person_truth = "generating_ability_minus_facet_and_step_means",
-      rater_truth = if (is.null(settings$rater_anchors)) "severity_centered_within_candidate_panel" else "free_raters_on_anchored_origin",
+      residual_pca = if (is.null(settings$residual_pca)) "none" else settings$residual_pca,
+      rater_truth = if (identical(settings$step_facet, "Rater")) "severity_plus_mean_rater_step_on_fitted_origin" else if (is.null(settings$rater_anchors)) "severity_centered_within_candidate_panel" else "free_raters_on_anchored_origin",
       fair_truth = "expected_rating_under_common_reference_plan",
       reference_plan = reference,
       gate = "engine_readiness_and_full_step_support",
-      intervals = if (is.null(settings$rater_contrasts)) "not_computed" else "model_covariance_normal_wald",
-      rater_contrasts = settings$rater_contrasts,
+      intervals = if (!length(c(settings$rater_contrasts, settings$criterion_contrasts))) "not_computed" else "model_covariance_normal_wald",
+      rater_contrasts = settings$rater_contrasts, criterion_contrasts = settings$criterion_contrasts,
       interval_level = settings$interval_level,
       cut_decisions = "posthoc_requires_retained_scores"
     ),

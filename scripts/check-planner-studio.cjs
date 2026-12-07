@@ -9,7 +9,7 @@ async function checkStudio(browserType, url) {
     const page = await browser.newPage({ acceptDownloads: true });
     page.setDefaultTimeout(180000);
     await page.goto(url);
-    const app = page.frameLocator("iframe").first();
+    const app = process.argv.includes("--native") ? page : page.frameLocator("iframe").first();
     await app.locator("#preAuditTable tbody tr").first().waitFor();
     await app.locator('#tabs a[data-value="Bayesian Network Studio"]').click();
 
@@ -24,9 +24,16 @@ async function checkStudio(browserType, url) {
       return img.getAttribute("src");
     }
     const risk = await checkNetwork("Operational risk network", "TargetPrecisionMet");
+    const details = app.locator("#bnPlot details");
+    assert.equal(await details.locator("summary").innerText(), "Heuristic prior forecast");
+    assert.equal(await details.evaluate(el => el.open), false);
+    await details.locator("summary").click();
+    await details.locator("li").filter({ hasText: "Candidate:" }).waitFor();
     await app.locator('input[name="bn_view_mode"][value="generator"]').check();
     const generator = await checkNetwork("Psychometric and halo generating network", "Ability");
     assert.notEqual(risk, generator);
+    assert.equal(await details.locator("summary").innerText(), "Generating model details");
+    assert.equal(await details.evaluate(el => el.open), false);
 
     await app.locator('#tabs a[data-value="Reproducible R Code"]').click();
     await app.locator("summary").filter({ hasText: "Advanced" }).click();
@@ -50,7 +57,32 @@ async function checkStudio(browserType, url) {
     assert.match(expected, /%02d/);
     assert.equal(download.suggestedFilename(), "run_mfrmplanr_design.R");
     assert.equal(await readFile(await download.path(), "utf8"), expected + "\n");
-    console.log(browserType.name(), "rendered both networks and downloaded the displayed R script");
+    await app.locator('input[name="model"][value="PCM"]').check();
+    const step = app.locator("#step_facet");
+    await step.selectOption("Rater");
+    await code.filter({ hasText: "step_facet = 'Rater'" }).waitFor();
+    await app.locator("#ef_sd_1").evaluate(el => {
+      window.jQuery(el).data("ionRangeSlider").update({ from: 0.55 });
+      window.jQuery(el).trigger("change");
+    });
+    await code.filter({ hasText: "Criterion = 0.55" }).waitFor();
+    assert.equal(await step.inputValue(), "Rater");
+    assert.match(await code.innerText(), /step_facet = 'Rater'/);
+
+    await step.selectOption("Criterion");
+    await code.filter({ hasText: "step_facet = 'Criterion'" }).waitFor();
+    await app.locator("#rem_facet").click();
+    await code.filter({ hasText: "criteria <- NULL" }).filter({ hasText: "step_facet = 'Rater'" }).waitFor();
+    assert.equal(await step.inputValue(), "Rater");
+
+    await app.locator('input[name="methods"][value="MML"]').uncheck();
+    await code.filter({ hasText: "method = c('JML')" }).waitFor();
+    await app.locator('input[name="methods"][value="JML"]').uncheck();
+    await app.locator("#scriptExport").filter({ hasText: "Select at least one estimator" }).waitFor();
+    assert.equal(await app.locator("#downloadCode").count(), 0);
+    await app.locator('input[name="methods"][value="MML"]').check();
+    await code.filter({ hasText: "method = c('MML')" }).waitFor();
+    console.log(browserType.name(), "verified BN images, PCM selection, and R script validation/download");
   } finally {
     await browser.close();
   }

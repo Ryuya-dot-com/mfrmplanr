@@ -9,7 +9,7 @@ plot_planning_performance <- function(x, type, metric, x_axis, target, contrast,
   info <- x$comparison$overview
   s <- x$summary
 
-  if (metric == "contrast_width") {
+  if (metric %in% c("contrast_width", "contrast_half_width")) {
     ci <- summary(x, type = "contrasts")
     ids <- unique(ci$Contrast)
     if (is.null(contrast)) {
@@ -24,10 +24,12 @@ plot_planning_performance <- function(x, type, metric, x_axis, target, contrast,
       PlannedReplicates = ci$Planned, EvaluatedReplicates = ci$Provided,
       Available = ci$Provided, Planned = ci$Planned, stringsAsFactors = FALSE
     )
-    ylabel <- paste0("Mean interval width: ", contrast, " (logits)")
+    half <- metric == "contrast_half_width"
+    if (half) d[c("Value","MCSE")] <- d[c("Value","MCSE")] / 2
+    ylabel <- paste("Mean interval", if (half) "half-width" else "width", "for", contrast, "(logits)")
     available_label <- "Contrast interval availability"
   } else if (metric %in% c("person_r2", "scale_ratio")) {
-    if (!is.null(contrast)) stop("`contrast` applies only to contrast_width.", call. = FALSE)
+    if (!is.null(contrast)) stop("`contrast` applies only to contrast interval metrics.", call. = FALSE)
     runs <- x$replicates
     col_nm <- if (metric == "person_r2") "PersonR2" else "ScaleRatio"
     if (!col_nm %in% names(runs)) stop("Metric '", metric, "' is not stored in this simulation.", call. = FALSE)
@@ -45,7 +47,7 @@ plot_planning_performance <- function(x, type, metric, x_axis, target, contrast,
     ylabel <- if (metric == "person_r2") "Person reliability (true-score r^2)" else "Structural scale ratio (1.0 = unbiased)"
     available_label <- if (metric == "person_r2") "Person r^2 availability" else "Scale ratio availability"
   } else {
-    if (!is.null(contrast)) stop("`contrast` applies only to contrast_width.", call. = FALSE)
+    if (!is.null(contrast)) stop("`contrast` applies only to contrast interval metrics.", call. = FALSE)
     id <- switch(metric, person = "person_all", fair = "fair_all", rater = "rater_panel",
                  person_available = "person_available", fair_available = "fair_available")
     t <- summary(x, type = "targets"); t <- t[t$Target == id, ]
@@ -75,7 +77,7 @@ plot_planning_performance <- function(x, type, metric, x_axis, target, contrast,
   }
 
   d$Target <- metric
-  d$Contrast <- if (metric == "contrast_width") contrast else NA_character_
+  d$Contrast <- if (metric %in% c("contrast_width", "contrast_half_width")) contrast else NA_character_
   m_idx <- match(d$Design, info$Design)
   d$RatingCells <- info$RatingCells[m_idx]
   has_estimator <- "Estimator" %in% names(info) && length(unique(info$Estimator)) > 1L

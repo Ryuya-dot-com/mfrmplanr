@@ -3,39 +3,140 @@
 - **Launch Standalone Web Planner (Browser / No R Install Needed):** <https://ryuya-dot-com.github.io/mfrmplanr/app/>
 - **Package Documentation & Function Reference:** <https://ryuya-dot-com.github.io/mfrmplanr/>
 
-`mfrmplanr` compares ways of assigning examinees to raters before collecting
-scores. Give `compare_rating_designs()` a set of proposed assignments and a
-workload limit. For connected assignments, `simulate_rating_designs()` can
-compare expected examinee scoring error and the proportion of usable
-calibrations in an ordinal rating scale scenario.
+`mfrmplanr` compares ways of assigning examinees to raters **before collecting
+scores**. Give `create_candidate_grid()` or `compare_rating_designs()` a set of
+proposed assignments and a workload limit. For connected assignments,
+`simulate_rating_designs()` evaluates expected examinee scoring error, rater
+calibration precision, panel equivalence, and bias-detection power in an ordinal
+Many-Facet Rasch Model (MFRM) scenario.
 
-If you are planning a speaking assessment, start with the worked example
-[Plan a rater-by-criterion bias screen](#plan-a-rater-by-criterion-bias-screen).
+### `mfrmplanr` vs. `mfrmr` (Before vs. After Scoring)
+
+| Stage | Package | What you do |
+| --- | --- | --- |
+| **Before collecting scores** (Design & sample-size planning) | **`mfrmplanr`** | Generate connected examinee-to-rater rosters, check graph connectivity & dropout risk, simulate sample size / rater overlap / panel equivalence / bias-screen power, and export an assignment `.csv` + ADEMP protocol. |
+| **After collecting scores** (Empirical calibration & reporting) | [**`mfrmr`**](https://ryuya-dot-com.github.io/mfrmr/) | Fit MML, CML, or JML calibrations to observed ratings and inspect Wright maps, Fair Averages, Infit/Outfit, rater-by-criterion bias tables, and residual PCA. |
+
+*(For binary 0/1 participant-by-item GLMM sample-size planning without rater facets, see `glmmplanr`.)*
+
+### Quick Start in 3 Steps
+
+To explore interactively without writing R code, open the [Standalone Web Planner](https://ryuya-dot-com.github.io/mfrmplanr/app/) or run `mfrmplanr::launch_planner()` and click one of the **Quick Start by Goal** cards at the top of the screen.
+
+From the R console, every planning study follows the same 3-step workflow:
+
+```r
+library(mfrmplanr)
+
+# 1. Propose & audit candidate rosters (instant in base R; no simulation yet)
+comparison <- create_candidate_grid(
+  n_examinees = c(30L, 60L),
+  n_raters = 6L,
+  criteria = sprintf("Cr%02d", 1:4),
+  topology = "spiral",
+  raters_per_examinee = 2L
+)
+summary(comparison)
+predict_design_risk(comparison)
+
+# 2. Simulate ordinal ratings & rank plans against precision targets (uses mfrmr)
+params <- make_planning_parameters(
+  comparison, n_cat = 5L, rater_sd = 0.40,
+  facet_sds = c(Criterion = 0.30), seed = 2026L
+)
+simulation <- simulate_rating_designs(
+  comparison,
+  thresholds = params$thresholds,
+  rater_severity = params$rater_severity,
+  criterion_difficulty = params$criterion_difficulty,
+  rating_min = params$rating_min,
+  method = c("MML", "JML_jeffreys"),
+  nsim = 20L,
+  seed = 2026L
+)
+summary(simulation, type = "ranking",
+        min_usable_rate = 0.90, min_person_r2 = 0.80, max_rater_rmse = 0.30)
+
+# 3. Visualize trade-offs & export a standardized ADEMP report / field roster
+plot(simulation, metric = "person", x_axis = "rating_cells")
+cat(format_ademp_report(simulation))
+# write.csv(comparison$designs[[1]], "rating_assignment_roster.csv", row.names = FALSE)
+```
+
+### Choose a Workflow & Estimator by Question
+
+| What you want to plan | Topology | Recommended `method` | Key R functions | `launch_planner()` shortcut |
+| --- | --- | --- | --- | --- |
+| **1. Examinee score reliability & rater workload** (*How many scripts and raters per script do we need?*) | `"spiral"` or `"balanced"` | `"MML"` + `"JML_jeffreys"` | `create_candidate_grid()` -> `simulate_rating_designs()` -> `summary(sim, type = "ranking")` | **1. Sample Size & Rater Load** card |
+| **2. Two-panel or Human-AI severity equivalence** (*How many shared scripts `k` keep two panels within +/- 0.30 logits, even if cohorts differ?*) | `"panel_share"` (`anchor_examinees = k`) | `"CML"` (cohort-free rater contrast; add `"MML"` to compare) | `make_planning_parameters(..., panel_gap, cohort_gap)` -> `summary(sim, type = "contrasts", tolerance = 0.30)` -> `plot(sim, type = "contrasts")` | **2. Two-Panel / Human-AI Link** card |
+| **3. Rater-by-criterion bias review** (*If one rater is extra harsh on Accuracy, how often will our review flag it?*) | `"spiral"` with `criteria` | `"MML"` or `"JML_jeffreys"` | `simulate_rating_designs(..., bias_target = list(rater = "r3", criterion = "Cr02", shift = -0.5))` -> `summary(sim, type = "bias")` | **3. Rater x Criterion Bias** card ([worked example below](#plan-a-rater-by-criterion-bias-screen)) |
+| **4. Rater dropout, fatigue drift & halo stress test** (*Will our link survive missing raters or halo correlation?*) | `"spiral"` vs. `"anchor"` | `"MML"` + `"JML_jeffreys"` (`se_type = "cluster_adjusted"`, `halo_remedy = "bundle_sum"`, or `halo_remedy = "testlet_mml"`) | `bn_generating_model()` -> `simulate_rating_designs()` / `audit_scoring_progress()` | **4. Rater Dropout & Stress Test** card |
+| **5. Large candidate grids, unequal rater caps & 3+ panels** (*Screen 50+ designs in milliseconds or link $K \ge 3$ panels*) | `optimize_rating_design()` / `create_multi_panel_design()` | `"CML"` or `"MML"` | `screen_candidate_designs()` -> `simulate_rating_designs(..., screen_top_k = 3)` | `Design Audit` -> **Analytical Fisher Screen** |
+| **6. Task generalizability & downstream intervention power** (*Task $\times$ rater budget for Treatment vs. Control or Pre/Post*) | Spiral / multi-task | `"MML"` (`population_formula = ~ Group`) | `project_incomplete_dstudy()` + `plan_intervention_power()` | R API (`?plan_intervention_power`) |
+| **7. Rater discrimination (GMFRM), centrality, cut-shifts & session drift** (*Daily anchor count & RSM vs. Rater-PCM vs. GMFRM*) | Multi-wave / spiral | `"MML"` (`fit_mfrm` GPCM / `fit_mfrm_drift`) | `simulate_rater_effects()` + `simulate_drift_design()` | R API ([daily drift solver guide](#choose-a-daily-drift-solver)) |
+| **8. Multi-study criterion meta-analysis** (*Individual ratings vs. study-level summaries across studies*) | Per-study spiral | Paired conditional IPD vs. aggregate JML | `simulate_meta_design(studies, ipd_studies = ...)` | **Criterion Meta-Analysis** tab |
+
+**Which estimator (`method`) should I pick?**
+
+* **`"MML"` (Marginal Maximum Likelihood):** Default choice for **examinee score precision (`Person r^2`, Fair Average)** when examinees come from one common ability distribution (or when testing sensitivity to cohort shifts).
+* **`"CML"` (Conditional Maximum Likelihood):** Best choice for **two-panel equivalence and cross-panel linking** when Panel A and Panel B may score examinee cohorts with different average ability — conditions out person ability so cohort differences do not bias rater contrasts.
+* **`"JML_jeffreys"` / `"JML"` (Joint Maximum Likelihood):** Useful for **person-distribution-free rater and criterion calibration** (`"JML_jeffreys"` keeps perfect/zero extreme scores finite via Jeffreys bias reduction; unpenalized `"JML"` mirrors classic exclusion of extreme scores).
+
+### Choose a daily drift solver
+
+For `simulate_drift_design()`, start with the default EM fit
+(`eb_method = "em_laplace"`, `maxit = 60L`). If few planned simulations yield
+a trajectory, repeat the same design and seed with `maxit = 300L`.
+Compare `DriftEvaluated` with `PlannedReplicates` before interpreting detection
+rates. To check sensitivity to the estimation method, try `"full_laplace"` on
+the same data. Its additional optimization can change both estimates and flags.
+
+Across 4,000 new simulated rosters, Brent with interval expansion and SQUAREM
+matched the reference EM flags for a shared drift variance. Both were faster
+in nine of ten designs. EM was faster when all six raters shifted abruptly by
+three logits. With rater-specific variances, the engine's existing EM was
+faster on all six designs examined (2,400 of the same rosters).
+The current planner accepts the two `eb_method` settings above. The tested
+designs, numerical tolerances and drift-detection results are described in
+`?simulate_drift_design` and the Japanese guide.
+日本語の判断ガイドと、同じ採点票で設定を比較する例は
+`help("drift_solver_guide_ja", package = "mfrmplanr")` で開けます。
+
+### Installation
 
 Assignment checks and discrete Bayesian network risk forecasts run in base R.
-Simulation and theoretical/diagnostic plot wrappers use `mfrmr` 0.4.0 or later;
-plots use `ggplot2` (and optional `plotly` for `interactive = TRUE`). Launch the
-bundled interactive planner with `mfrmplanr::launch_planner()`. Install `mfrmr`
-0.4.0 from GitHub and optional plotting/UI packages from CRAN:
+Simulation and theoretical/diagnostic plot wrappers use `mfrmr` (>= 0.4.0);
+plots use `ggplot2` (and optional `plotly` for `interactive = TRUE`). To reproduce the 0.3.0 release with the validated mfrmr 0.4.1 engine, install
+the tagged packages and the optional plotting and planner dependencies:
 
 ```r
 install.packages(c("remotes", "ggplot2", "shiny", "plotly", "knitr", "kableExtra"),
                  repos = "https://cran.r-project.org")
-remotes::install_github("Ryuya-dot-com/mfrmr")
-packageVersion("mfrmr")  # 0.4.0 or later
+remotes::install_github("Ryuya-dot-com/mfrmr@v0.4.1", upgrade = "never")
+remotes::install_github("Ryuya-dot-com/mfrmplanr@v0.3.0", upgrade = "never")
 ```
 
 If the current binary is not yet available for your platform, use
 `type = "source"` with an appropriate C++17 compiler toolchain. To install
-`mfrmplanr` from a downloaded source archive or a repository checkout, use:
+`mfrmplanr` from the archive or a development checkout, use:
 
 ```sh
-R CMD INSTALL /path/to/mfrmplanr_0.1.0.tar.gz
+R CMD INSTALL /path/to/mfrmplanr_0.3.0.tar.gz
 # Or, from a checkout:
 R CMD INSTALL /path/to/mfrmplanr
 ```
 
-`glmmplanr` covers sample-size planning for binary participant-by-item designs.
+Published-parameter reproduction scripts (Yamashita & Mizumoto, 2026; Xiao, Patz,
+& Wilson, 2026) are bundled in `system.file("examples/published-sparse-bias-and-hybrid.R", package = "mfrmplanr")`.
+
+The planner uses an exact 95% binomial interval for usability across all planned
+replications. With 15 usable fits out of 15, the lower limit is 78.2%, so a
+90% usability target remains borderline. Change the decision sliders to rerank
+a completed run. When a rater RMSE target is selected, the same availability
+requirement applies to the entire rater panel. A low RMSE in the handful of
+replications retaining every rater cannot qualify a design. The table reports
+both counts over all planned runs. A roster is recommended only for a
+confirmed passing plan within the specified workload limits.
 
 ## Plan a rater-by-criterion bias screen
 
@@ -245,7 +346,7 @@ streaming. Complete replications reuse the planned design and connectivity audit
 Changing batch size preserves the draws for a fixed seed.
 
 Inspect planned, attempted, and usable counts before comparing RMSE.
-Disconnected assignments appear as unattempted. The 10-rater cycle can be
+Disconnected assignments in this example appear as unattempted. The 10-rater cycle can be
 simulated for comparison even though it exceeds the specified workload.
 Accuracy summaries use purpose-specific denominators and include Monte Carlo
 standard errors. `Usable` and `PersonRMSE` still require every person to have a
@@ -324,6 +425,24 @@ Pilot estimates are uncertain: compare plausible parameter scenarios rather
 than treating one fitted panel as known. Specify acceptable precision before
 choosing a design and retain unsuccessful calibrations in the denominator.
 
+### Worked examples with published parameters
+
+| Source and location | What the example reproduces |
+| --- | --- |
+| [O’Grady (2023), p. 6, Table 1](https://doi.org/10.1016/j.rmal.2023.100048) | The L2 English speaking estimates for fluency, accuracy and complexity give a 0.97-logit difficulty contrast between complexity and fluency. The script uses the three centered estimates in a new two-replicate planning example. Its assignment, thresholds, ability distribution and equal rater severities are explicit assumptions. |
+| [Jin & Eckes (2022), pp. 232–236, Eq. 3 and Tables 2–5](https://doi.org/10.1080/15366367.2021.1972654) | One published simulation condition with 500 examinees, 25 fixed simulated raters and four criteria. The script uses the authors’ rounded severity and centrality inputs to compare the correlation between centrality and observed-score SD with the Table 5 mean of −0.88. |
+| [Eckes & Jin (2022), pp. 91 and 101, Eq. 2 and Table 5b](https://ptam-journal.com/wp-content/uploads/2025/01/PTAM__1-2022_5_kor.pdf) | The TestDaF **writing** estimates yield adjacent-category log-odds contrasts for syntactic elements versus correctness. The halo class constrains these contrasts to zero. Class membership and the planner’s continuous person-by-rater halo SD are different quantities. |
+| [Yamashita & Mizumoto (2026), pp. 9, 11 and 14, Tables 6–8 and 11](https://doi.org/10.1016/j.rmal.2026.100400) | Compares the published Facets (JMLE) and TAM (MML) dispersion ratios on the Bond and Fox (2015, Ch. 8) 50-writer spiral dataset, then evaluates JML scale expansion, Jeffreys/CML usability, and Holm-adjusted power for Rater 2’s 0.71-logit bias on Task 6 across candidate sample sizes. Rescaled shared thresholds and larger sample sizes are explicit planning assumptions. |
+| [Xiao, Patz & Wilson (2026), pp. 4, 8–9 and 15, Section 2.2 and Table 5](https://doi.org/10.1111/bmsp.70034) | Uses the Section 2.2 four-category thresholds (−1.5, 0, 1.5) and Table 5 operational severities on `Word.04b_OE` (three human raters vs. ChatGPT-4o, +0.24-logit ML–human gap) to audit three-zone equivalence (±0.30 logits) and export an ADEMP report. Item difficulties, spiral human assignment and the tolerance band are explicit planning assumptions. |
+
+Run the three installed examples offline. The centrality example uses a new seed sequence for 100 replicates of the raw-score statistic. The criterion and hybrid/bias examples treat the published point estimates as fixed inputs (set `options(mfrmplanr.example_nsim = 100L)` before sourcing the third script for a full 100-replicate Monte Carlo run).
+
+```r
+source(system.file("examples", "published-centrality.R", package = "mfrmplanr", mustWork = TRUE))
+source(system.file("examples", "published-criterion-contrasts.R", package = "mfrmplanr", mustWork = TRUE))
+source(system.file("examples", "published-sparse-bias-and-hybrid.R", package = "mfrmplanr", mustWork = TRUE))
+```
+
 The simulator supports RSM and criterion-specific PCM with JML, MML, CML,
 and Jeffreys-penalized JML calibration. Use `method` to select calibration;
 `person_score` selects EAP or WLE for MML. CML uses WLE, while the joint
@@ -338,6 +457,15 @@ to estimate its mean and SD in each replication. The default
 only when that fitted assumption is intended. Changing `ability_sd` does not
 change the fitted distribution automatically. Facet/step centering can also
 move the true mean away from zero on the fitted scale.
+
+For a sensitivity analysis, keep the same candidate grid, generating parameters
+and explicit seed. Refit with `mml_population = "fixed_normal", mml_fixed_sd = 0.7`
+for a narrow zero-mean distribution, then change the SD to 1.4. Use
+`"estimate_mean"` with the same assumed SD to free the mean, `"estimate_sd"`
+to free only the SD at mean zero, or `"estimate"` to free both. The planner UI
+initially estimates both. Its results and R script retain the selected settings.
+Compare all-person RMSE on matched replications and report how many returned
+usable scores under each assumption.
 
 Inspect `PopulationMode`, `TruthPopulationMean`, `TruthPopulationSD` and
 `FixedPopulationMatchesTruth` in the summary. The replication table additionally
@@ -394,7 +522,9 @@ plot(comparison, type = "shared", design = "planned")
 plot(comparison, type = "workload", design = "planned")
 ```
 
-Plots return editable ggplot objects and require optional `ggplot2`. Assignment
+Plots use `theme_bw()` and return editable ggplot objects. Titles, subtitles
+and captions are optional. For example, add
+`p + ggplot2::labs(title = "Rating assignments")` for a presentation. Assignment
 markers distinguish complete and partial rubrics. Shared counts count each
 examinee once per rater pair, irrespective of criterion count. Off-diagonal
 blanks mean zero shared examinees; the diagonal is omitted. Workload bars count
@@ -472,8 +602,9 @@ lower error than the first candidate. The common-plan expected score is not
 necessarily identical to FACETS Fair(M).
 Inspect the contributing counts and Monte Carlo standard errors in `summary`.
 This estimates error in an expected score, not future observed-score error.
-Fair Average interval coverage is not implemented; retained scores support
-cut-score error evaluation below. A small original-scale
+Use `summary(simulation, type = "fair_average")` for coverage of the common-plan
+expected score by intervals conditional on the fitted calibration. Retained
+scores support cut-score error evaluation below. A small original-scale
 RMSE near the rubric endpoints does not imply small latent-scale error.
 
 ### Reproducing a simulation comparison
@@ -536,8 +667,8 @@ are the default. Use `allow_partial = TRUE` for partial rubrics; known rater
 anchors can support disconnected plans. Missing declared step categories block recovery evaluation,
 even when the engine reports readiness.
 
-Common-reference Fair Average point recovery is optional. Fair Average interval coverage and random panel recruitment are not yet provided by this planner. Support in the
-underlying `mfrmr` engine does not imply support in the simulation wrapper.
+Supplying a common reference plan evaluates Fair Average point recovery and
+interval coverage for the specified panel of raters.
 
 ### Evaluating rater severity intervals
 
@@ -550,6 +681,39 @@ planned replications. `simulation$contrast_intervals` retains individual
 results and non-provision reasons. Normal Wald intervals use the full model
 covariance, including covariance between raters. They are marginal intervals;
 small simulations verify functionality, not nominal coverage guarantees.
+
+With mfrmr 0.4.1 or later, ordinary JML checks each requested contrast on the
+ratings retained in that replication. The following example compares the mean
+severity of two panels and a difference within the first panel. The table counts
+each outcome over all planned replications.
+
+```r
+plan <- create_rating_design(40, 4, c("A", "B", "C"))
+simulation <- simulate_rating_designs(
+  compare_rating_designs(list(plan = plan)), thresholds = c(-1, 0, 1),
+  rater_severity = c(r1 = -.6, r2 = -.2, r3 = .2, r4 = .6),
+  criterion_difficulty = c(A = -.3, B = 0, C = .3),
+  nsim = 3, seed = 42, method = "JML",
+  rater_contrasts = list(between = c(r1 = -.5, r2 = -.5, r3 = .5, r4 = .5),
+                         within = c(r1 = 1, r2 = -1)))
+with(simulation$contrast_intervals, table(Contrast, Status))
+```
+
+With separate panels, the between-panel difference can be unidentified while
+the within-panel interval is available. Even when a person is scored by both
+panels, the observed scores can yield no finite estimate of the difference.
+`SharedPersons` counts people scored by at least one level on each side.
+`JMLInformativeSharedPersons` counts those with non-extreme total scores.
+One person may contribute several performances. The planner still requires
+all declared step categories for interval evaluation. Simulations using
+mfrmr 0.4.0 use the original whole-fit readiness and connectivity checks.
+
+For fixed-budget two-panel designs that reallocate `k` double- or multi-marked
+examinees across panels without adding total workload, pass
+`topology = "panel_share"` and candidate link counts in `anchor_examinees` to
+`create_candidate_grid()`, and pass `tolerance` (e.g., `0.30` logits) to
+`summary(simulation, type = "contrasts", tolerance = 0.30)` for three-zone
+directional review, practical equivalence, hold, and Type S rates.
 
 ### Change cut scores without refitting
 
@@ -609,6 +773,13 @@ or increasing-cost designs, and retain failures in availability summaries.
 
 ### Retain reliability and fit diagnostics
 
+For residual PCA, pass `residual_pca = "facet"` or `"both"` to
+`simulate_rating_designs()`, then run `summary(sim, type = "residual_pca")`.
+The denominator includes every planned replication. Compare `Computed` with
+`FullPanel` and `ReadyFullPanel` when raters drop out. Inspect
+`sim$diagnostics$residual_pca` for the actual levels, first eigenvalue and
+reasons a fit or PCA needs review. The default skips PCA.
+
 Set `keep_diagnostics = TRUE` in `simulate_rating_designs()` to retain
 `simulation$diagnostics$reliability` and `simulation$diagnostics$measures`.
 The first contains Model/Real reliability and separation, Real strata and
@@ -616,6 +787,33 @@ valid-level counts. The second contains person/rater/criterion estimates,
 SEs, observation counts, Infit/Outfit MnSq and ZSTD. Thresholds can be applied
 to these stored values later without refitting. Missing values remain missing;
 `Status = "computed"` is not a model-fit or numerical-readiness endorsement.
+
+In the planner, enable either report under **Additional results**, run the
+simulation, and open **Fair Average & fit**. The Fair Average option weights
+the distinct rater-by-context cells shared by all candidate rosters equally.
+The result includes conditional interval availability and coverage on the
+original rubric scale. Use an explicit weighted reference plan in R for a
+different target. Download the summaries as CSV or the full result as RDS;
+the latter includes the reference cells, person scores and retained level
+statistics for the requested reports. Level diagnostics also retain observed
+and expected averages and the engine's Fair(M) and Fair(Z) by level. These
+use different reference conditions from the common-plan person scores.
+
+```r
+# When simulating, specify reference_plan = "equal_common", keep_diagnostics = TRUE
+summary(simulation, type = "fair_average")
+summary(simulation, type = "diagnostics", fit_basis = "plugin")
+summary(simulation, type = "diagnostics", fit_basis = "posterior")
+rates <- summary(simulation, type = "fit_screen", rater = "r1",
+                 mnsq_range = list(c(.7, 1.3), c(.5, 1.5)))
+subset(rates, Metric == "Either" & Direction == "outside")
+```
+
+For each assignment, compare `Flagged / Evaluable` for the selected rater
+with the chance of a flag anywhere in the panel. `FlaggedPerPlanned` keeps
+every planned replication in the denominator. A known crossing counts even
+if another rater is missing. Ruling out a crossing requires complete
+relevant statistics. The fitted basis and number of raters can change both rates.
 
 Inspect `InferenceReady`, `FitStatus` and finite-value counts separately.
 Rater separation reliability describes severity differences, not agreement.
@@ -650,7 +848,10 @@ metrics continue to require complete score sets.
 Only simulated candidate points are drawn. `p$data` preserves counts and
 `attr(p, "mfrmplanr_notes")` gives interpretation notes. The default `plot()`
 shows person precision; use `type = "overview"` to request a report table.
-The overview reports person RMSE when no Fair Average reference plan is stored.
+The overview shows counts and denominators in the cells. Its plot notes include
+the simulation settings and paired comparisons. The overview reports person
+RMSE when no Fair Average reference plan is stored. On Fair Average error and
+difference plots, bars span one Monte Carlo SE on either side of the estimate.
 Overview/error/difference reject `metric`, `x_axis`, `target` and `contrast`.
 Additional `summary()` arguments require the appropriate `type = "decisions"`
 or `type = "precision"`; accidentally omitted types are errors.
@@ -660,3 +861,34 @@ Retained score status `not_observed` and rater status `unobserved_raters`
 distinguish missing observations from nonfinite estimates.
 Diagnostic thresholds and confidence-interval
 coverage still require validation for the intended method and design.
+
+## Planning a common criterion contrast
+
+For a single assessment, pass a named list such as
+`criterion_contrasts = list(A_minus_B = c(A = 1, B = -1))` to
+`simulate_rating_designs()`. Positive values indicate that A is harder.
+`summary(sim, type = "contrasts")` reports how often intervals are available
+and cover the generating contrast, including the denominator of all planned
+replicates. Use `summary(sim, type = "precision", metric = "contrast_half_width",
+targets = 0.2)` for an interval of total width at most 0.4 logits. With a
+subskill or halo generator, the target remains the specified structural
+difficulty contrast under that scenario.
+
+For independent studies using one common task and two paired criteria, each
+row below specifies one study. The fourth study has three raters per response.
+
+```r
+studies <- data.frame(persons = c(24, 32, 48, 64), raters = c(4, 4, 6, 6),
+                     raters_per_response = c(2, 2, 2, 3))
+plan <- simulate_meta_design(studies, ipd_studies = 3, nsim = 20, seed = 4121)
+plan$summary
+plan$paired_summary
+```
+
+Compare `AD_subset` with `AD_all` to see how retrieving only some studies
+affects the result. Compare `IPD_subset` with `AD_subset` to evaluate the two
+analyses on the same studies. Both use the same priors. AD uses unpenalized
+mfrmr JML with a model SE, and IPD uses the paired conditional likelihood
+with known shared steps. The study mean, between-study SD, and shrunken
+individual study contrasts have separate outputs. Study count, persons per
+study, rater pool, scoring depth and IPD availability can be varied separately.

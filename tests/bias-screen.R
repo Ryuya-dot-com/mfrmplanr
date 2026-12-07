@@ -52,6 +52,15 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
     if (intensity==.3) mild <- z else stopifnot(identical(mild$bias_screen,z$bias_screen),
       !identical(mild$replicates$PersonRMSE,z$replicates$PersonRMSE))
   }
+  # A partial last batch and partial observation retain the original replicate IDs
+  # for the observed masks and the same paired null and alternative scores.
+  partial <- args
+  partial$cell_missing <- .08
+  full_batch <- do.call(simulate_rating_designs, partial)
+  partial$batch_size <- 2L
+  split_batch <- do.call(simulate_rating_designs, partial)
+  stopifnot(identical(split_batch$bias_screen, full_batch$bias_screen),
+            identical(split_batch$replicates, full_batch$replicates))
   args$cell_missing <- 1
   none <- summary(do.call(simulate_rating_designs,args),type="bias")
   stopifnot(none$PlannedReplicates==3, none$TargetEvaluable==0, none$NullEvaluable==0,
@@ -84,4 +93,16 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
   s <- summary(y,type="bias")
   stopifnot(s$DetectionRate==.5,s$TargetEvaluable==2,s$FamilywiseError==1,s$NullEvaluable==1,
             s$FalseFlagPerPlanned==1/3,s$DetectionLower < .5, s$DetectionUpper > .5)
+  # fit_design_replicate() preserves local_bias across multi-facet designs when bias_target was set:
+  d4f <- create_rating_design(20, 4, criteria = c("A", "B", "C"), extra_facets = list(Task = c("T1", "T2")))
+  s4f <- simulate_rating_designs(
+    compare_rating_designs(list(D = d4f)),
+    thresholds = c(-1, 0, 1),
+    rater_severity = c(r1 = -0.3, r2 = -0.1, r3 = 0.1, r4 = 0.3),
+    facet_effects = list(Criterion = c(A = -0.2, B = 0, C = 0.2), Task = c(T1 = -0.1, T2 = 0.1)),
+    bias_target = list(rater = "r1", criterion = "A", shift = 0.5),
+    nsim = 1L, seed = 42L
+  )
+  fit_4f <- fit_design_replicate(s4f, "D", 1L)
+  stopifnot(!is.null(fit_4f$local_bias), nrow(fit_4f$local_bias$table) == 12L || nrow(fit_4f$local_bias) == 12L)
 }

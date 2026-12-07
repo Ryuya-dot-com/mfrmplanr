@@ -25,7 +25,9 @@ interactive Plotly output.}
 }
 \value{A \pkg{ggplot2} object (or \pkg{plotly} htmlwidget when
 \code{interactive = TRUE}) with interpretation notes in
-\code{attr(p, "mfrmplanr_notes")}.}
+\code{attr(p, "mfrmplanr_notes")}. For two-panel topologies
+(\code{"panel_share"} or \code{"anchor"}) or designs with two \code{rater_panels},
+dashed panel boundaries and cross-panel bridge examinees are highlighted.}
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{plot_design_information}}}
 \examples{
 if (requireNamespace("ggplot2", quietly = TRUE)) {

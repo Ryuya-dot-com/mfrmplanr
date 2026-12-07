@@ -22,7 +22,8 @@ for operational dropout, connectivity loss, and calibration readiness cascades.
 \usage{
 bn_generating_model(facet = "Criterion", edges = NULL, residual_sd = NULL,
                     halo_sd = 0, workload_drift = 0, fatigue_noise_sd = 0,
-                    workload_reference = 10)
+                    workload_reference = 10, task_sd = 0,
+                    task_facet = "Task")
 
 implied_bn_correlation(bn_model, ability_sd = 1)
 
@@ -60,15 +61,16 @@ as_bnlearn(x)
 \item{edges}{Data frame of directed edges with \code{from}, \code{to}, and
 \code{weight} columns.}
 \item{residual_sd}{Nonnegative residual standard deviation(s) for subskill nodes.}
-\item{halo_sd}{Standard deviation of shared examinee--rater halo impressions.}
+\item{halo_sd}{Standard deviation of shared examinee--rater (or examinee--task--rater when \code{task_sd > 0}) halo impressions.}
+\item{task_sd, task_facet}{Optional nonnegative standard deviation and context facet column name (default \code{"Task"}) for examinee--task prompt/essay random effects in two-stage hierarchical local dependence (\code{Person -> Task -> Task:Rater}).}
 \item{workload_drift, fatigue_noise_sd, workload_reference}{Parameters governing
 cumulative rater severity drift and observation noise.}
 \item{bn_model, object}{An \code{mfrmplanr_bn_generator} object.}
 \item{ability_sd}{Generating examinee ability SD.}
 \item{dropout_rates, cell_loss_rates}{Workload-indexed probabilities of rater
 dropout and concentrated cell missingness.}
-\item{workload_limit}{Reference workload ceiling per rater.}
-\item{custom_cpts}{Optional named list overriding node conditional probability tables.}
+\item{workload_limit}{Reference number of assigned examinees per rater for determining low, moderate and high workload. This is separate from a design feasibility budget.}
+\item{custom_cpts}{Optional named list overriding node conditional probability tables. Each conditional column must contain finite probabilities summing to one. Supplied state labels must follow the network order. A custom RaterDropout table specifies panel-event probabilities for inference. Simulation draws individual rater events using dropout_rates.}
 \item{comparison}{An \code{mfrmplanr_designs} object.}
 \item{bn_risk}{An \code{mfrmplanr_bn_risk} object.}
 \item{target_cells_per_rater}{Reference rating count per rater for sample support.}
@@ -85,12 +87,47 @@ when \code{min_person_r2} and \code{max_rater_rmse} are omitted.}
 \item{palette, base_size, interactive}{Plot styling and optional \pkg{plotly} output.}
 \item{row.names}{Whether to display row names.}
 }
+\details{
+For a supplied design the RaterDropout event means at least one assigned rater
+drops out. With independent rater probabilities \eqn{p_r} from their actual
+workloads, the prior is \eqn{1-\prod_r(1-p_r)}. Without a design the default
+prior uses one reference rater. An observed rater with all cells lost through
+cell missingness does not count as a whole-rater dropout. The remaining default
+conditional tables are heuristic priors.
+A selected assignment fixes the workload state using its maximum assigned
+examinees per rater. To explore another workload, change the assignment or
+condition the network without a selected design.
+Empirical updates count observed operational events once per candidate and
+replication. Unknown states and unknown parents do not contribute to that
+conditional table. The panel forecast uses dropout counts from matching
+workload profiles. Multi-method results additionally condition calibration and
+precision on the Estimator node. Use \code{evidence = list(Estimator = "MML")}
+to inspect one method. Without estimator evidence, a base design averages over
+methods. By default fitting uses the generating risk model when one was supplied.
+Within a replication, candidates with the same rater IDs and the same
+per-rater dropout thresholds share one dropout observation per matching
+conditioning state or panel profile. Partially overlapping panels can still
+be dependent. For older simulations without recorded dropout counts, the
+dropout table is updated only when the saved generating mechanism identifies
+the cause. Other observable nodes still contribute.
+Supply a fitted network to accumulate counts from independent batches with
+the same targets, anchors (for rater targets), and prior strength. The
+posterior retains the original prior and past cell counts. Seeded batches
+must have disjoint replicate IDs for any reused seed. An empty update leaves
+a fitted network intact. A rater-only target for an entirely fixed panel
+has no precision outcome. The forecast and query report \code{NA} for
+that target. For joint person and rater goals, the person goal remains
+applicable.
+}
 \value{
 \code{bn_generating_model()} returns an \code{mfrmplanr_bn_generator} object;
 \code{bn_operational_risk()} and \code{fit_bn_from_simulation()} return an
 \code{mfrmplanr_bn_risk} object; \code{predict_design_risk()} returns a data
 frame of candidate readiness probabilities; \code{query_bn_risk()} returns an
 \code{mfrmplanr_bn_query} posterior summary.
+Network plots store generating conditions or the forecast basis and supplied
+evidence in \code{attr(p, "mfrmplanr_notes")}. Add an optional title or
+caption to a static plot with \code{ggplot2::labs()}.
 }
 \examples{
 edges <- data.frame(

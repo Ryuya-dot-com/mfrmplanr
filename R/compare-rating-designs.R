@@ -116,7 +116,8 @@ compare_rating_designs <- function(designs, budget = NULL,
                  facets = c("Rater", context_facets),
                  context_facets = context_facets,
                  allow_varying_people = allow_varying_people,
-                 budget = budget, max_essays_per_rater = max_essays_per_rater),
+                 budget = budget, max_essays_per_rater = max_essays_per_rater,
+                 rater_panels = rater_panels),
             class = "mfrmplanr_designs")
 }
 

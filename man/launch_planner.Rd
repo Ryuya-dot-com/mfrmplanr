@@ -19,7 +19,9 @@ launch_planner(...)
 make_planning_parameters(comparison, n_cat = 5L, model = c("RSM", "PCM"),
                          step_facet = NULL, rater_sd = 0.40,
                          facet_sds = NULL, step_span = 2.4,
-                         rating_min = 1L, seed = 2026L)
+                         rating_min = 1L, seed = 2026L,
+                         panel_gap = NULL, cohort_gap = 0,
+                         ability_mean = 0)
 }
 \arguments{
 \item{...}{Arguments passed to \code{shiny::runApp()} (such as
@@ -34,6 +36,11 @@ deviations (logits) for context facets.}
 \item{step_span}{Logit span from lowest to highest base step threshold.}
 \item{rating_min}{Lowest integer score category.}
 \item{seed}{Integer seed used only when jittering PCM step thresholds.}
+\item{panel_gap}{Optional finite logit offset between Panel B and Panel A mean
+severities (\eqn{\bar{s}_B - \bar{s}_A}); when supplied, constructs centered
+within-panel quantiles and returns \code{panel_contrast}.}
+\item{cohort_gap, ability_mean}{Optional between-batch writer ability shift
+(Panel B minus Panel A, in logits) and baseline ability mean.}
 }
 \value{
 \code{launch_planner()} returns the result of \code{shiny::runApp()}.

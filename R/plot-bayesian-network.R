@@ -103,7 +103,7 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
       )
   }
 
-  sub_txt <- if (nrow(edges) == 0L) {
+  model_note <- if (nrow(edges) == 0L) {
     "Standard 1D conditional-independence model (no subskill DAG, halo, or drift active)"
   } else {
     sprintf("Facet: %s | Directed dependencies: %d", if (is.null(sp$facet)) "none" else sp$facet, nrow(edges))
@@ -113,10 +113,9 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
     ggplot2::geom_point(ggplot2::aes(colour = Role), size = 9) +
     ggplot2::geom_label(ggplot2::aes(label = Label, colour = Role),
                         vjust = -0.55, size = 3.2, fill = "white", show.legend = FALSE) +
-    ggplot2::scale_colour_manual(values = cols, name = "DAG Node Role") +
+    ggplot2::scale_colour_manual(values = cols, name = NULL) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.45, 0.45), y = range(lay$Y) + c(-0.50, 0.60)) +
-    ggplot2::labs(title = "Psychometric & Rater-Behavior Generating DAG",
-                  subtitle = sub_txt, x = NULL, y = NULL) +
+    ggplot2::labs(x = NULL, y = NULL) +
     ggplot2::theme_bw(base_size = base_size) +
     ggplot2::theme(
       axis.text = ggplot2::element_blank(),
@@ -126,6 +125,7 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
     )
 
   notes <- c(
+    model_note,
     "Directed arrows represent structural generating dependencies prior to ordinal score discretization.",
     "Standard 1D MFRM assumes local independence; non-zero inter-subskill or halo edges probe misspecification robustness."
   )
@@ -157,6 +157,7 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
 
   lay$TopState <- vapply(nodes, function(nd) {
     m <- q$marginals[[nd]]
+    if (all(is.na(m))) return(paste0(nd, "\nNot applicable"))
     best <- names(m)[which.max(m)]
     sprintf("%s\n%s: %.0f%%", nd, best, 100 * max(m))
   }, character(1))
@@ -181,13 +182,14 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
   } else {
     "Heuristic prior screening forecast (run simulation to calibrate CPTs)"
   }
+  design_note <- if (!is.null(comparison)) {
+    paste("Candidate:", if (is.null(design)) comparison$overview$Design[1L] else design)
+  }
   cond_tag <- if (length(evidence)) {
     paste0("Given: ", paste(names(evidence), unlist(evidence), sep = "=", collapse = ", "),
            sprintf(" (P = %.3f)", q$evidence_probability))
-  } else if (!is.null(design)) {
-    paste("Candidate:", design)
   } else {
-    "Unconditional baseline"
+    "No additional evidence supplied."
   }
 
   p <- ggplot2::ggplot(lay, ggplot2::aes(x = NodeX, y = NodeY))
@@ -223,10 +225,9 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
     ggplot2::geom_point(ggplot2::aes(colour = Stage), size = 9.5) +
     ggplot2::geom_label(ggplot2::aes(label = TopState, colour = Stage),
                         vjust = -0.48, size = 3.0, fill = "white", show.legend = FALSE) +
-    ggplot2::scale_colour_manual(values = cols, name = "Cascade Stage") +
+    ggplot2::scale_colour_manual(values = cols, name = NULL) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.5, 0.5), y = range(lay$Y) + c(-0.55, 0.68)) +
-    ggplot2::labs(title = "Operational Failure-Cascade Bayesian Network",
-                  subtitle = paste(basis_tag, "|", cond_tag), x = NULL, y = NULL) +
+    ggplot2::labs(x = NULL, y = NULL) +
     ggplot2::theme_bw(base_size = base_size) +
     ggplot2::theme(
       axis.text = ggplot2::element_blank(),
@@ -236,8 +237,8 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
     )
 
   notes <- c(
-    "Node badges display the highest-probability discrete state and its exact marginal or posterior percentage.",
-    basis_tag
+    basis_tag, design_note, cond_tag,
+    "Each node shows its most probable state and its probability rounded to the nearest percent."
   )
   attr(p, "mfrmplanr_notes") <- notes
   attr(p, "mfrm_notes") <- notes

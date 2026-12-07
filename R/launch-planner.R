@@ -23,10 +23,23 @@ exact_sd_quantiles <- function(ids, sd) {
   stats::setNames(z * (as.numeric(sd) / stats::sd(z)), ids)
 }
 
+natural_id_order <- function(ids) {
+  ids <- as.character(ids)
+  if (length(ids) <= 1L) return(ids)
+  if (all(grepl("^[A-Za-z_]+[0-9]+$", ids))) {
+    pref <- sub("[0-9]+$", "", ids)
+    num <- suppressWarnings(as.integer(sub("^[A-Za-z_]+", "", ids)))
+    if (!anyNA(num)) return(ids[order(pref, num)])
+  }
+  sort(ids, method = "radix")
+}
+
 make_planning_parameters <- function(comparison, n_cat = 5L, model = c("RSM", "PCM"),
                                      step_facet = NULL, rater_sd = 0.40,
                                      facet_sds = NULL, step_span = 2.4,
-                                     rating_min = 1L, seed = 2026L) {
+                                     rating_min = 1L, seed = 2026L,
+                                     panel_gap = NULL, cohort_gap = 0,
+                                     ability_mean = 0) {
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs() or create_candidate_grid().",
          call. = FALSE)
@@ -44,10 +57,83 @@ make_planning_parameters <- function(comparison, n_cat = 5L, model = c("RSM", "P
   if (!whole_number(rating_min)) {
     stop("`rating_min` must be an integer.", call. = FALSE)
   }
+  if (!is.null(panel_gap) && (!is.numeric(panel_gap) || length(panel_gap) != 1L || !is.finite(panel_gap))) {
+    stop("`panel_gap` must be NULL or a finite scalar.", call. = FALSE)
+  }
+  if (!is.numeric(cohort_gap) || length(cohort_gap) != 1L || !is.finite(cohort_gap)) {
+    stop("`cohort_gap` must be a finite scalar.", call. = FALSE)
+  }
+  if (!is.numeric(ability_mean) || length(ability_mean) != 1L || !is.finite(ability_mean)) {
+    stop("`ability_mean` must be a finite scalar.", call. = FALSE)
+  }
 
   combined <- do.call(rbind, unname(comparison$designs))
   raters <- sort(unique(combined$Rater), method = "radix")
-  rater_sev <- exact_sd_quantiles(raters, rater_sd)
+  panel_contrast <- NULL
+  if (is.null(panel_gap)) {
+    rater_sev <- exact_sd_quantiles(raters, rater_sd)
+  } else {
+    if (length(raters) < 2L) {
+      stop("`panel_gap` requires at least two planned raters.", call. = FALSE)
+    }
+    r_ord <- natural_id_order(raters)
+    n_a <- max(1L, floor(length(r_ord) / 2))
+    r_a <- r_ord[seq_len(n_a)]
+    r_b <- r_ord[(n_a + 1L):length(r_ord)]
+    sev_ord <- c(
+      exact_sd_quantiles(r_a, rater_sd) - 0.5 * as.numeric(panel_gap),
+      exact_sd_quantiles(r_b, rater_sd) + 0.5 * as.numeric(panel_gap)
+    )
+    rater_sev <- sev_ord[raters]
+    w_ord <- c(
+      stats::setNames(rep(-1 / length(r_a), length(r_a)), r_a),
+      stats::setNames(rep(1 / length(r_b), length(r_b)), r_b)
+    )
+    panel_contrast <- list(Panel_B_minus_A = w_ord[raters])
+  }
+
+  out_ability_mean <- as.numeric(ability_mean)
+  if (abs(cohort_gap) > 0) {
+    if (length(raters) < 2L) {
+      stop("`cohort_gap` requires at least two planned raters.", call. = FALSE)
+    }
+    people <- sort(unique(combined$Person), method = "radix")
+    p_ord <- natural_id_order(people)
+    r_all <- natural_id_order(raters)
+    n_ra <- max(1L, floor(length(r_all) / 2))
+    ra_ids <- r_all[seq_len(n_ra)]
+    rb_ids <- setdiff(r_all, ra_ids)
+
+    gs <- comparison$grid_spec
+    is_anchor_grid <- !is.null(gs) && all(gs$Topology == "anchor")
+    bench_ids <- if (is_anchor_grid) {
+      p_ord[seq_len(min(max(0L, min(as.integer(gs$AnchorExaminees))), length(p_ord)))]
+    } else character(0)
+
+    all_only_a <- character(0)
+    all_only_b <- character(0)
+    for (d_cand in comparison$designs) {
+      pa_c <- unique(d_cand$Person[d_cand$Rater %in% ra_ids])
+      pb_c <- unique(d_cand$Person[d_cand$Rater %in% rb_ids])
+      all_only_a <- union(all_only_a, setdiff(pa_c, pb_c))
+      all_only_b <- union(all_only_b, setdiff(pb_c, pa_c))
+    }
+    conflict_p <- intersect(all_only_a, all_only_b)
+    if (length(conflict_p)) {
+      stop("Cannot assign one `cohort_gap` per Person ID because examinees switch panels across candidates (e.g. '",
+           conflict_p[1L], "').", call. = FALSE)
+    }
+
+    ab_ord <- stats::setNames(rep(as.numeric(ability_mean), length(p_ord)), p_ord)
+    ab_ord[intersect(p_ord, all_only_a)] <- ability_mean - 0.5 * cohort_gap
+    ab_ord[intersect(p_ord, all_only_b)] <- ability_mean + 0.5 * cohort_gap
+    unassigned <- setdiff(p_ord, c(bench_ids, all_only_a, all_only_b))
+    if (length(unassigned) >= 2L) {
+      ab_ord[unassigned[seq.int(1L, length(unassigned), by = 2L)]] <- ability_mean - 0.5 * cohort_gap
+      ab_ord[unassigned[seq.int(2L, length(unassigned), by = 2L)]] <- ability_mean + 0.5 * cohort_gap
+    }
+    out_ability_mean <- ab_ord[people]
+  }
 
   context_facets <- comparison$context_facets
   ef_attr <- comparison$extra_facets_df
@@ -102,7 +188,7 @@ make_planning_parameters <- function(comparison, n_cat = 5L, model = c("RSM", "P
     }), owners)
   }
 
-  list(
+  out <- list(
     thresholds = thresholds,
     rater_severity = rater_sev,
     criterion_difficulty = crit_diff,
@@ -110,6 +196,96 @@ make_planning_parameters <- function(comparison, n_cat = 5L, model = c("RSM", "P
     step_facet = resolved_sf,
     rating_min = as.integer(rating_min)
   )
+  if (!is.null(panel_contrast)) out$panel_contrast <- panel_contrast
+  if (abs(cohort_gap) > 0 || ability_mean != 0) out$ability_mean <- out_ability_mean
+  out
+}
+
+planner_reporting_shift <- function(params, delta_logit, ability_mean = 0, ability_sd = 1) {
+  eff_list <- list()
+  if (!is.null(params$criterion_difficulty)) eff_list$Criterion <- params$criterion_difficulty
+  if (!is.null(params$facet_effects)) eff_list <- c(eff_list, params$facet_effects)
+  st_list <- if (is.list(params$thresholds)) params$thresholds else list(.shared = params$thresholds)
+  n_steps <- length(st_list[[1L]])
+  resolved_sf <- params$step_facet
+  if (is.null(resolved_sf) && is.list(params$thresholds) && !is.null(names(params$thresholds))) {
+    ow_nms <- names(params$thresholds)
+    for (fnm in names(eff_list)) {
+      if (setequal(ow_nms, names(eff_list[[fnm]]))) { resolved_sf <- fnm; break }
+    }
+    if (is.null(resolved_sf) && !is.null(params$rater_severity) &&
+        setequal(ow_nms, names(params$rater_severity))) resolved_sf <- "Rater"
+  }
+  if (!length(eff_list)) {
+    ctx_offsets <- 0
+    ctx_owners <- NULL
+  } else {
+    lvl_grid <- do.call(expand.grid, c(lapply(eff_list, names), list(KEEP.OUT.ATTRS = FALSE, stringsAsFactors = FALSE)))
+    ctx_offsets <- numeric(nrow(lvl_grid))
+    for (fnm in names(eff_list)) {
+      ctx_offsets <- ctx_offsets + unname(eff_list[[fnm]][lvl_grid[[fnm]]])
+    }
+    ctx_owners <- if (!is.null(resolved_sf) && resolved_sf %in% names(lvl_grid)) {
+      lvl_grid[[resolved_sf]]
+    } else NULL
+  }
+  n_cells <- length(ctx_offsets)
+  min_tot <- n_cells * params$rating_min
+  max_tot <- n_cells * (params$rating_min + n_steps)
+  if (!is.finite(delta_logit) || !all(is.finite(ability_mean)) || !is.finite(ability_sd) || ability_sd <= 0) {
+    return(list(shift_points = NA_real_, n_cells = n_cells, min_total = min_tot, max_total = max_tot))
+  }
+  k_seq <- 0:n_steps
+  sc_mat <- do.call(rbind, lapply(st_list, function(s) c(0, cumsum(s))))
+  rownames(sc_mat) <- names(st_list)
+  rater_pcm <- identical(resolved_sf, "Rater") && nrow(sc_mat) > 1L
+  z_grid <- seq(-5.5, 5.5, length.out = 45L)
+  w_grid <- stats::dnorm(z_grid)
+  w_grid <- w_grid / sum(w_grid)
+  th_grid <- mean(ability_mean) + ability_sd * z_grid
+  exp_one <- function(sev_shift) {
+    tot <- 0
+    for (m_i in seq_along(th_grid)) {
+      th <- th_grid[m_i]
+      cell_sum <- 0
+      for (c_j in seq_along(ctx_offsets)) {
+        if (rater_pcm) {
+          r_acc <- 0
+          for (r_k in seq_len(nrow(sc_mat))) {
+            lp <- k_seq * (th - sev_shift - ctx_offsets[c_j]) - sc_mat[r_k, ]
+            p <- exp(lp - max(lp))
+            r_acc <- r_acc + sum((p / sum(p)) * (k_seq + params$rating_min))
+          }
+          cell_sum <- cell_sum + r_acc / nrow(sc_mat)
+        } else {
+          sc_row <- if (!is.null(ctx_owners) && ctx_owners[c_j] %in% rownames(sc_mat)) {
+            sc_mat[ctx_owners[c_j], ]
+          } else {
+            sc_mat[1L, ]
+          }
+          lp <- k_seq * (th - sev_shift - ctx_offsets[c_j]) - sc_row
+          p <- exp(lp - max(lp))
+          cell_sum <- cell_sum + sum((p / sum(p)) * (k_seq + params$rating_min))
+        }
+      }
+      tot <- tot + w_grid[m_i] * cell_sum
+    }
+    tot
+  }
+  list(
+    shift_points = exp_one(-0.5 * delta_logit) - exp_one(0.5 * delta_logit),
+    n_cells = n_cells,
+    min_total = min_tot,
+    max_total = max_tot
+  )
+}
+
+planner_share_candidates <- function(s_range, n_points = 4L, max_p = 60L) {
+  lo <- max(0L, min(as.integer(max_p), as.integer(min(s_range))))
+  hi <- max(lo, min(as.integer(max_p), as.integer(max(s_range))))
+  n_pt <- max(1L, min(6L, as.integer(n_points)))
+  if (n_pt == 1L || lo == hi) return(lo)
+  unique(as.integer(round(seq(lo, hi, length.out = n_pt))))
 }
 
 planner_p_candidates <- function(p_range, n_points = 3L) {
@@ -255,16 +431,23 @@ planner_format_kable <- function(ranking_df) {
     Plan = ranking_df$BaseDesign,
     Estimator = ranking_df$Estimator,
     RatingsPerRaterCol = sprintf("%d (%.0f)", ranking_df$RatingCells, ranking_df$RatingsPerRater),
-    Usable = fmt_pct(ranking_df$UsableRate),
+    Usable = sprintf("%s (%d/%d) [%s, %s]", fmt_pct(ranking_df$UsableRate),
+                     ranking_df$UsableReplicates, ranking_df$PlannedReplicates,
+                     fmt_pct(ranking_df$UsableLower), fmt_pct(ranking_df$UsableUpper)),
     PersonR2Col = fmt_val_se(ranking_df$MeanPersonR2, r2_se, 3),
     `Person RMSE` = fmt_val_se(ranking_df$MeanPersonRMSE, p_se, 3),
-    `Rater RMSE` = fmt_val_se(ranking_df$MeanRaterRMSE, r_se, 3),
+    `Rater RMSE` = ifelse(ranking_df$RaterTargetApplicable,
+      sprintf("%s<br>Panel: %d/%d [%s, %s]", fmt_val_se(ranking_df$MeanRaterRMSE, r_se, 3),
+        ranking_df$RaterReplicates, ranking_df$PlannedReplicates,
+        fmt_pct(ranking_df$RaterPlannedLower), fmt_pct(ranking_df$RaterPlannedUpper)),
+      "Not applicable (all raters fixed)"),
     `Scale Ratio` = fmt_val_se(ranking_df$MeanScaleRatio, sr_se, 2),
     Decision = badge,
     check.names = FALSE,
     stringsAsFactors = FALSE
   )
   names(disp)[3L] <- "Ratings (Per Rater)"
+  names(disp)[4L] <- "All persons [95% CI]"
   names(disp)[5L] <- paste0("Person r", "\u00b2", " (\u00b1MCSE)")
   names(disp)[7L] <- "Rater RMSE (\u00b1MCSE)"
 
@@ -300,7 +483,12 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
                                     palette = "okabe_ito") {
   secondary_metric <- match.arg(secondary_metric)
   df <- ranking_df
-  base_order <- unique(df$BaseDesign[order(df$RatingCells)])
+  ov_base <- if (!is.null(simulation$comparison$overview)) {
+    ov <- simulation$comparison$overview
+    unique(if ("BaseDesign" %in% names(ov)) ov$BaseDesign else ov$Design)
+  } else unique(df$BaseDesign)
+  orig_pos <- match(df$BaseDesign, ov_base)
+  base_order <- unique(df$BaseDesign[order(df$RatingCells, orig_pos)])
   df$PlanFactor <- factor(df$BaseDesign, levels = base_order)
   df$Estimator <- factor(df$Estimator, levels = unique(df$Estimator))
 
@@ -309,7 +497,7 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
     MeanRaterRMSE = "Rater severity RMSE (logits, +/- 1.96 MCSE)",
     MeanPersonRMSE = "Person ability RMSE (logits, +/- 1.96 MCSE)",
     MeanScaleRatio = "Structural scale ratio (1.0 = unbiased, +/- 1.96 MCSE)",
-    UsableRate = "Usable calibration rate (+/- 1.96 MCSE)"
+    UsableRate = "Usable calibration rate (exact 95% interval)"
   )
   sec_ref <- switch(
     secondary_metric,
@@ -346,7 +534,14 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
   r2_hi <- pmin(1, df$MeanPersonR2 + 1.96 * r2_se)
   sec_val <- df[[secondary_metric]]
   sec_lo <- pmax(0, sec_val - 1.96 * sec_se)
-  sec_hi <- if (secondary_metric == "UsableRate") pmin(1, sec_val + 1.96 * sec_se) else sec_val + 1.96 * sec_se
+  sec_hi <- sec_val + 1.96 * sec_se
+  sec_tip <- mk_tip(secondary_metric, sec_val, sec_se)
+  if (secondary_metric == "UsableRate") {
+    sec_lo <- df$UsableLower
+    sec_hi <- df$UsableUpper
+    sec_tip <- sprintf("%s (%s): %.1f%% usable [%.1f%%, %.1f%%]", df$BaseDesign, df$Estimator,
+                       100 * sec_val, 100 * sec_lo, 100 * sec_hi)
+  }
 
   long_df <- rbind(
     data.frame(
@@ -368,7 +563,7 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
       Lower = sec_lo,
       Upper = sec_hi,
       Target = sec_ref,
-      Tooltip = mk_tip(secondary_metric, sec_val, sec_se),
+      Tooltip = sec_tip,
       stringsAsFactors = FALSE
     )
   )
@@ -395,7 +590,7 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
       ggplot2::facet_wrap(~ Panel, ncol = 1, scales = "free_y") +
       ggplot2::scale_colour_manual(values = cols, drop = FALSE) +
       ggplot2::scale_shape_manual(values = shapes, drop = FALSE) +
-      ggplot2::labs(x = "Candidate rating plan (ordered by total rating workload)", y = NULL) +
+      ggplot2::labs(x = "Assignment design", y = NULL) +
       ggplot2::theme_bw(base_size = 11.5) +
       ggplot2::theme(
         panel.grid.minor = ggplot2::element_blank(),
@@ -411,7 +606,15 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
                                   model, step_facet, reps, sd_person, sd_rater,
                                   rater_panel, mml_population, target_rel, target_rater_rmse,
                                   subskill_chain_weight, halo_sd, workload_drift,
-                                  use_bn_missingness, seed, bias_target = NULL) {
+                                  use_bn_missingness, seed, criterion_pair = NULL, contrast_half_width = 0.2,
+                                  ability_mean = 0, mml_fixed_sd = NULL,
+                                  measurement_reports = character(), fit_basis = "plugin", bias_target = NULL, screen_rater = NULL,
+                                  panel_gap = NULL, panel_tol = 0.30, cohort_gap = 0,
+                                  screen_top_k = NULL, se_type = "model", halo_remedy = "none",
+                                  target_fair_rmse = NULL) {
+  if (!is.null(panel_gap) && identical(rater_panel, "random")) {
+    stop("`panel_gap` requires `rater_panel = 'fixed'`.", call. = FALSE)
+  }
   ef <- planner_normalize_facets(extra_df)
   crit_line <- "criteria <- NULL"
   extra_lines <- "extra_facets <- NULL"
@@ -470,7 +673,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     "bn_risk <- NULL\nprint(predict_design_risk(comparison))"
   }
 
-  paste(
+  paste(c(
     "# Reproducible MFRM Sample-Size & Rating-Design Plan (100% public mfrmplanr API)",
     "library(mfrmplanr)",
     "",
@@ -479,41 +682,70 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     facet_sds_line,
     "",
     sprintf(
-      "comparison <- create_candidate_grid(\n  n_examinees = c(%s),\n  n_raters = %dL,\n  criteria = criteria,\n  extra_facets = extra_facets,\n  topology = '%s',\n  raters_per_examinee = %dL,\n  anchor_examinees = %dL\n)",
+      "comparison <- create_candidate_grid(\n  n_examinees = c(%s),\n  n_raters = %dL,\n  criteria = criteria,\n  extra_facets = extra_facets,\n  topology = '%s',\n  raters_per_examinee = %dL,\n  anchor_examinees = c(%s)\n)",
       paste0(p_vals, "L", collapse = ", "),
       as.integer(n_rater), topology,
-      as.integer(raters_per_examinee), as.integer(anchor_examinees)
+      as.integer(raters_per_examinee), paste0(as.integer(anchor_examinees), "L", collapse = ", ")
     ),
     "summary(comparison)",
     bn_risk_block,
     bn_gen_block,
     "",
     sprintf(
-      "params <- make_planning_parameters(\n  comparison = comparison,\n  n_cat = %dL,\n  model = '%s',\n  step_facet = %s,\n  rater_sd = %.2f,\n  facet_sds = facet_sds,\n  seed = %dL\n)",
+      "params <- make_planning_parameters(\n  comparison = comparison,\n  n_cat = %dL,\n  model = '%s',\n  step_facet = %s,\n  rater_sd = %.2f,\n  facet_sds = facet_sds,\n  seed = %dL%s\n)",
       as.integer(n_cat), model,
       if (is.null(step_facet) || model == "RSM") "NULL" else sprintf("'%s'", step_facet),
-      sd_rater, as.integer(seed)
+      sd_rater, as.integer(seed),
+      paste0(
+        if (!is.null(panel_gap)) sprintf(",\n  panel_gap = %.15g", panel_gap) else "",
+        if (abs(cohort_gap) > 0) sprintf(",\n  cohort_gap = %.15g,\n  ability_mean = %.15g", cohort_gap, ability_mean) else ""
+      )
     ),
     "",
     sprintf(
-      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_sd = %.2f,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n%s  rater_panel = '%s',\n  seed = %dL,\n  keep_scores = TRUE,\n%s  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
-      as.integer(reps), sd_person, model,
+      "simulation <- simulate_rating_designs(\n  comparison = comparison,\n  thresholds = params$thresholds,\n  rater_severity = params$rater_severity,\n  criterion_difficulty = params$criterion_difficulty,\n  facet_effects = params$facet_effects,\n  step_facet = params$step_facet,\n  nsim = %dL,\n  ability_mean = %s,\n  ability_sd = %.15g,\n  rating_min = params$rating_min,\n  model = '%s',\n  method = c(%s),\n%s  rater_panel = '%s',\n%s  seed = %dL,\n  keep_scores = TRUE,\n  bn_model = bn_gen,\n  bn_risk = bn_risk\n)",
+      as.integer(reps),
+      if (abs(cohort_gap) > 0) "params$ability_mean" else sprintf("%.15g", ability_mean),
+      sd_person, model,
       paste(sprintf("'%s'", methods), collapse = ", "),
-      if ("MML" %in% methods) sprintf("  mml_population = '%s',\n", mml_population) else "",
-      rater_panel, as.integer(seed),
-      if (is.null(bias_target)) "" else paste0("  bias_target = ", paste(deparse(bias_target), collapse = " "), ",\n")
+      if ("MML" %in% methods) paste0(sprintf("  mml_population = '%s',\n", mml_population),
+        if (!is.null(mml_fixed_sd)) sprintf("  mml_fixed_sd = %.15g,\n", mml_fixed_sd)) else "",
+      rater_panel, paste(c(
+        if (!is.null(panel_gap)) "  rater_contrasts = params$panel_contrast,\n",
+        if (!is.null(bias_target)) paste0("  bias_target = ", paste(deparse(bias_target), collapse = " "), ",\n"),
+        if ("fair" %in% measurement_reports) "  reference_plan = 'equal_common',\n",
+        if ("fit" %in% measurement_reports) "  keep_diagnostics = TRUE,\n",
+        if (!identical(se_type, "model")) sprintf("  se_type = '%s',\n", se_type),
+        if (!identical(halo_remedy, "none")) sprintf("  halo_remedy = '%s',\n", halo_remedy),
+        if (!is.null(screen_top_k) && screen_top_k > 0L) sprintf("  screen_top_k = %dL,\n", as.integer(screen_top_k)),
+        if (length(criterion_pair)) paste0("  criterion_contrasts = ",
+          paste(deparse(planner_criterion_weights(criterion_pair)), collapse=" "), ",\n")), collapse = ""), as.integer(seed)
     ),
     "",
     sprintf(
-      "ranking <- summary(simulation, type = 'ranking', min_usable_rate = 0.90, min_person_r2 = %.2f, max_rater_rmse = %.2f)",
-      target_rel, target_rater_rmse
+      "ranking <- summary(simulation, type = 'ranking', min_usable_rate = 0.90, min_person_r2 = %.2f, max_rater_rmse = %.2f%s)",
+      target_rel, target_rater_rmse,
+      if (!is.null(target_fair_rmse) && is.finite(target_fair_rmse) && target_fair_rmse > 0)
+        sprintf(", max_fair_rmse = %.2f", target_fair_rmse) else ""
     ),
     "print(ranking)",
     if (!is.null(bias_target)) "print(summary(simulation, type = 'bias'))",
+    if ("fair" %in% measurement_reports) "print(summary(simulation, type = 'fair_average'))",
+    if ("fit" %in% measurement_reports) sprintf("print(summary(simulation, type = 'diagnostics', fit_basis = '%s'))",
+                                                match.arg(fit_basis, c("plugin", "posterior"))),
+    if ("fit" %in% measurement_reports) sprintf(
+      "print(summary(simulation, type = 'fit_screen', fit_basis = '%s', rater = %s, mnsq_range = list(c(.7, 1.3), c(.5, 1.5))))",
+      match.arg(fit_basis, c("plugin", "posterior")),
+      if (length(screen_rater) && screen_rater %in% paste0("r", seq_len(n_rater)))
+        encodeString(screen_rater, quote = '"') else "NULL"),
+    if (!is.null(panel_gap)) sprintf("print(summary(simulation, type = 'contrasts', tolerance = %.15g))", panel_tol),
+    if (length(criterion_pair)) c("print(summary(simulation, type = 'contrasts'))",
+      sprintf("print(summary(simulation, type = 'precision', metric = 'contrast_half_width', targets = %.15g))",
+              contrast_half_width)),
     "",
     "# Export recommended rating assignment roster for field scoring",
-    "best_plan <- ranking$BaseDesign[1L]",
-    "# write.csv(comparison$designs[[best_plan]], 'rating_assignment_roster.csv', row.names = FALSE)",
+    "best_plan <- head(ranking$BaseDesign[ranking$Tier == 'Pass'], 1L)",
+    "# if (length(best_plan)) write.csv(comparison$designs[[best_plan]], 'rating_assignment_roster.csv', row.names = FALSE)",
     "",
     "# Posterior Bayesian network update & mfrmr 0.4.0 diagnostic wrappers",
     sprintf(
@@ -521,10 +753,29 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
       target_rel, target_rater_rmse
     ),
     "plot(bn_post)",
-    "plot(simulation, metric = 'person', x_axis = 'design')",
-    "plot_representative_fit(simulation, type = 'wright')",
-    sep = "\n"
-  )
+    "runs <- simulation$replicates",
+    "if (any(is.finite(runs$PersonRMSE))) print(plot(simulation, metric = 'person', x_axis = 'design'))",
+    "i <- which(runs$Attempted)[1L]",
+    "if (is.na(i)) {",
+    "  message('No attempted fit: ', paste(unique(runs$Status), collapse = ', '))",
+    "} else {",
+    "  print(plot_representative_fit(simulation, design = runs$Design[i], replicate = runs$Replicate[i], type = 'wright'))",
+    "}",
+    "",
+    "# Standardized ADEMP simulation report (Markdown for OSF / Registered Reports)",
+    sprintf(
+      "# writeLines(format_ademp_report(simulation%s), 'ademp_simulation_report.md')",
+      if (!is.null(panel_gap)) sprintf(", panel_tolerance = %.15g", panel_tol) else ""
+    )
+  ), collapse = "\n")
 }
 
 utils::globalVariables(c("PlanFactor", "Panel", "Target", "Tooltip", "Lower", "Upper"))
+
+
+planner_criterion_weights <- function(pair) {
+  if (!length(pair)) return(NULL)
+  if (length(pair) != 2L || anyNA(pair) || anyDuplicated(pair) || !all(grepl("^Cr[0-9]+$", pair)))
+    stop("Select two distinct criterion levels.", call. = FALSE)
+  stats::setNames(list(stats::setNames(c(1,-1),pair)), paste(pair,collapse=" minus "))
+}
