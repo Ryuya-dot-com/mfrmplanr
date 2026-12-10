@@ -27,6 +27,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
+  person_anchors <- comparison$person_anchors
+  if (missing(rater_contrasts)) rater_contrasts <- comparison$rater_contrasts
   rater_panel <- match.arg(rater_panel)
   if (!is.logical(keep_scores) || length(keep_scores) != 1L || is.na(keep_scores))
     stop("`keep_scores` must be TRUE or FALSE.", call. = FALSE)
@@ -53,13 +55,19 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
 
   model <- match.arg(model)
   methods <- if (missing(method)) {
-    "MML"
+    if (length(person_anchors)) "JML" else "MML"
   } else {
     if (!is.character(method) || !length(method) || anyNA(method)) {
       stop("`method` must name one or more supported estimators.", call. = FALSE)
     }
     unique(vapply(method, match.arg, character(1),
                   choices = c("MML", "JML", "CML", "JML_jeffreys")))
+  }
+  if (length(person_anchors)) {
+    if (any(methods != "JML") || halo_remedy != "none")
+      stop("Fixed script abilities require ordinary RSM/PCM JML on the original rating scale.", call. = FALSE)
+    if (!requireNamespace("mfrmr", quietly = TRUE) || utils::packageVersion("mfrmr") < "0.4.1.9000")
+      stop("Fixed script abilities require mfrmr >= 0.4.1.9000.", call. = FALSE)
   }
   if (se_type == "sandwich" && !all(methods == "MML")) {
     stop("`se_type = 'sandwich'` requires `method = 'MML'`; use `se_type = 'cluster_adjusted'` for CML or JML.",
@@ -339,7 +347,16 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
            call. = FALSE)
     }
     differences <- location_truth("Rater", rater_severity)[names(rater_anchors)] - rater_anchors
-    if (identical(resolved_step_facet, "Rater")) {
+    if (length(person_anchors)) {
+      anchor_offset <- differences[[1L]]
+      if (any(abs(differences - anchor_offset) > 1e-10))
+        stop("Rater anchors must preserve generating severity differences on the benchmark scale.", call. = FALSE)
+      for (d in designs) {
+        if (any(d$Person %in% names(person_anchors)) && any(d$Rater %in% names(rater_anchors)) &&
+            abs(anchor_offset + benchmark_rater_offset(d, resolved_context_effects, resolved_step_facet, step_means)) > 1e-10)
+          stop("Rater anchors and script abilities must use the same origin after centering the other facets and steps.", call. = FALSE)
+      }
+    } else if (identical(resolved_step_facet, "Rater")) {
       anchor_offset <- differences[[1L]]
       if (any(abs(differences - anchor_offset) > 1e-10))
         stop("PCM rater anchors must preserve differences between severity plus mean rater step.", call. = FALSE)
@@ -364,7 +381,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   overview <- comparison$overview
   anchor_names <- names(rater_anchors)
   disconn <- vapply(seq_along(designs), function(j) {
-    !audit_is_linked_or_anchored(comparison$audits[[j]]$raters, anchor_names)
+    !audit_is_linked_or_anchored(comparison$audits[[j]]$raters, anchor_names,
+      comparison$audits[[j]]$examinees, names(person_anchors))
   }, logical(1))
   incomp <- !allow_partial & overview$IncompleteAssignments != 0L
   jml_contrasts <- if (length(contrasts) && "JML" %in% methods &&
@@ -443,7 +461,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
         rater_panel = rater_panel, rater_mean = rater_mean_gen,
         rater_sd = rater_sd_gen, context_severity = ctx_only_severity,
         candidate_rows = cell_index, bias_target = bias_target,
-        omit_complete_observed = TRUE
+        omit_complete_observed = TRUE, person_anchors = person_anchors
       )
       ability <- generated$ability
       rater_matrix <- generated$rater_matrix
@@ -460,6 +478,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       ability <- matrix(stats::rnorm(as.double(length(people)) * nsim,
                           mean = rep(unname(ability_mean_vec), times = nsim), sd = ability_sd),
                         nrow = length(people), dimnames = list(people, NULL))
+      if (length(person_anchors)) ability[names(person_anchors), ] <- person_anchors
       person_index <- match(unique_cells$Person, people)
       scores <- matrix(0L, nrow(unique_cells), nsim)
       observed <- NULL
@@ -625,7 +644,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       FixedPopulationMatchesTruth = NA,
       PopulationMean = NA_real_, PopulationSD = NA_real_,
       TestletVariance1 = NA_real_, TestletVariance2 = NA_real_,
-      PersonsPlanned = length(design_people), RatersPlanned = length(design_raters),
+      PersonsPlanned = sum(!design_people %in% names(person_anchors)), RatersPlanned = length(design_raters),
       PersonsFinite = NA_integer_, RatersFinite = NA_integer_,
       PersonsEvaluated = 0L, RatersEvaluated = 0L,
       PartialPersonRMSE = NA_real_, RaterUsable = NA,
@@ -651,7 +670,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     }
 
     compute_location_shift <- function(obs_rows_df, active_anchors, r_sev_vec = rater_severity) {
-      r_shift <- if (length(active_anchors) > 0L) 0 else mean(r_sev_vec[unique(obs_rows_df$Rater)])
+      if (any(obs_rows_df$Person %in% names(person_anchors))) return(0)
+      r_shift <- if (length(active_anchors) > 0L) anchor_offset else mean(r_sev_vec[unique(obs_rows_df$Rater)])
       ctx_shift <- sum(vapply(context_facets, function(f) {
         mean(resolved_context_effects[[f]][unique(obs_rows_df[[f]])])
       }, numeric(1)))
@@ -672,11 +692,13 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     }
     planned_active_anchors <- intersect(names(rater_anchors), design_raters)
     truth_shift <- if (rater_panel == "random") NA_real_ else compute_location_shift(design, planned_active_anchors)
-    design_ab_means <- ability_mean_vec[design_people]
-    design_ab_homo <- max(abs(design_ab_means - mean(design_ab_means))) < 1e-12
+    design_ab_means <- ability_mean_vec[setdiff(design_people, names(person_anchors))]
+    design_ab_homo <- length(design_ab_means) > 0L && max(abs(design_ab_means - mean(design_ab_means))) < 1e-12
+    if (length(person_anchors)) results$BenchmarkScripts <- length(intersect(design_people, names(person_anchors)))
     results$TruthLocationShift <- truth_shift
-    results$TruthPopulationMean <- if (rater_panel == "random") NA_real_ else mean(design_ab_means) - truth_shift
+    results$TruthPopulationMean <- if (rater_panel == "random" || !length(design_ab_means)) NA_real_ else mean(design_ab_means) - truth_shift
     results$TruthPopulationSD <- marginal_ab_sd(design_ab_means)
+    if (!length(design_ab_means)) results$TruthWithinPersonSD <- NA_real_
     if (pop_mode_i %in% c("fixed_standard_normal", "fixed_normal") && rater_panel != "random") {
       results$FixedPopulationMatchesTruth <- design_ab_homo &&
         abs(mean(design_ab_means) - truth_shift) < 1e-10 &&
@@ -718,6 +740,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       tb <- expand.grid(Person = design_people, Replicate = replicate_ids, stringsAsFactors = FALSE)
       tb$Design <- name
       tb$Truth <- if (any(eligible)) as.vector(ability[design_person_idx, , drop = FALSE]) else NA_real_
+      if (length(person_anchors)) tb$FixedAbility <- tb$Person %in% names(person_anchors)
       tb$Estimate <- NA_real_
       tb$Status <- if (elig_j) "fit_error" else excl_j
       if (!is.null(reference_plan)) {
@@ -780,14 +803,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       results$ObservedComponents <- overview$Components[j]
     }
 
-    make_anchor_df <- function(obs_raters) {
-      if (is.null(rater_anchors)) return(NULL)
-      keep_a <- intersect(names(rater_anchors), obs_raters)
-      if (!length(keep_a)) return(NULL)
-      data.frame(Facet = "Rater", Level = keep_a, Anchor = unname(rater_anchors[keep_a]),
-                 stringsAsFactors = FALSE)
-    }
-    planned_anchor_df <- make_anchor_df(design_raters)
+    planned_anchor_df <- planning_anchor_table(design, person_anchors, rater_anchors)
     step_groups <- if (!shared_steps) split(seq_len(nrow(design)), design[[resolved_step_facet]]) else NULL
     cml_bridge_pre <- if (all_complete && method_i == "CML" && length(contrasts)) {
       list(
@@ -811,7 +827,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       thresholds = thresholds, step_means = step_means, step_groups = step_groups,
       inner_threads = if (is.null(cl)) n_workers else 1L,
       design_people = design_people, design_raters = design_raters,
-      rater_anchors = rater_anchors,
+      rater_anchors = rater_anchors, person_anchors = person_anchors,
       planned_active_anchors = planned_active_anchors,
       planned_anchor_df = planned_anchor_df,
       anchor_offset = anchor_offset,
@@ -974,7 +990,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     rater_contrasts = rater_contrasts, criterion_contrasts = criterion_contrasts, interval_level = interval_level,
     keep_diagnostics = keep_diagnostics, keep_scores = keep_scores, residual_pca = residual_pca,
     cell_missing = cell_missing, rater_dropout = rater_dropout,
-    allow_partial = allow_partial, rater_anchors = rater_anchors,
+    allow_partial = allow_partial, rater_anchors = rater_anchors, person_anchors = person_anchors,
     bn_model = bn_model, bn_risk = bn_risk,
     rater_panel = rater_panel, rater_mean = rater_mean_gen, rater_sd = rater_sd_gen,
     se_type = se_type, halo_remedy = halo_remedy,
@@ -1063,12 +1079,12 @@ resolve_facet_effects <- function(context_facets, criterion_difficulty, facet_ef
   out[context_facets]
 }
 
-audit_is_linked_or_anchored <- function(audit_raters, anchor_names = NULL) {
+audit_is_linked_or_anchored <- function(audit_raters, anchor_names = NULL, examinees = NULL, benchmark_ids = NULL) {
   comps <- unique(audit_raters$Component)
   if (length(comps) <= 1L) return(TRUE)
-  if (is.null(anchor_names) || !length(anchor_names)) return(FALSE)
-  by_comp <- split(audit_raters$Rater, audit_raters$Component)
-  all(vapply(by_comp, function(rs) any(rs %in% anchor_names), logical(1)))
+  fixed <- c(audit_raters$Component[audit_raters$Rater %in% anchor_names],
+             examinees$Component[examinees$Person %in% benchmark_ids])
+  all(comps %in% fixed)
 }
 
 # Counts of finite estimates describe availability, not permission for inference.
@@ -1077,7 +1093,7 @@ rating_recovery <- function(persons, true_persons, raters, true_raters, gate,
                             anchored_raters = character(),
                             facet_coefs = NULL, context_facets = character(),
                             context_effects = list(), step_facet = NULL,
-                            obs_df = NULL) {
+                            obs_df = NULL, fixed_origin = FALSE) {
   finite <- is.finite(persons)
   finite_raters <- is.finite(raters)
   out <- list(
@@ -1090,7 +1106,7 @@ rating_recovery <- function(persons, true_persons, raters, true_raters, gate,
   )
   if (gate != "ready") return(out)
   out$PersonsEvaluated <- sum(finite)
-  out$PersonStatus <- if (all(finite)) "all_scores" else
+  out$PersonStatus <- if (!length(persons)) "no_free_persons" else if (all(finite)) "all_scores" else
     if (any(finite)) "partial_scores" else "no_finite_scores"
   if (any(finite)) {
     ep <- persons[finite]
@@ -1100,7 +1116,7 @@ rating_recovery <- function(persons, true_persons, raters, true_raters, gate,
       out$PartialPersonR2 <- as.numeric(stats::cor(ep, tp)^2)
     }
   }
-  if (all(finite)) {
+  if (length(persons) && all(finite)) {
     out$Usable <- TRUE
     out$PersonRMSE <- out$PartialPersonRMSE
     out$PersonR2 <- out$PartialPersonR2
@@ -1117,11 +1133,11 @@ rating_recovery <- function(persons, true_persons, raters, true_raters, gate,
     out$RatersEvaluated <- 0L
   } else if (any(!rater_observed)) {
     out$RaterStatus <- "unobserved_raters"
-  } else if (length(anchored_raters) == 0L && length(raters) < 2L) {
+  } else if (!fixed_origin && length(anchored_raters) == 0L && length(raters) < 2L) {
     out$RaterStatus <- "single_rater"
   } else if (!all(finite_raters[free_mask])) {
     out$RaterStatus <- "nonfinite_rater_estimates"
-  } else if (length(anchored_raters) > 0L) {
+  } else if (fixed_origin || length(anchored_raters) > 0L) {
     out$RaterStatus <- "free_raters_anchored"
     err_free <- raters[free_mask] - true_raters[free_mask]
     out$RaterRMSE <- sqrt(mean(err_free^2))
@@ -1241,7 +1257,7 @@ summarize_rating_simulation <- function(run) {
     PlannedPersonScores = sum(as.double(run$PersonsPlanned)),
     AttemptedPersonScores = sum(as.double(run$PersonsPlanned[run$Attempted])),
     EvaluatedPersonScores = sum(as.double(run$PersonsEvaluated)),
-    PersonEvaluationRate = sum(as.double(run$PersonsEvaluated)) / sum(as.double(run$PersonsPlanned)),
+    PersonEvaluationRate = if (any(run$PersonsPlanned > 0L)) sum(as.double(run$PersonsEvaluated)) / sum(as.double(run$PersonsPlanned)) else NA_real_,
     PlannedRaterEstimates = sum(as.double(run$RatersPlanned)),
     EvaluatedRaterEstimates = sum(as.double(run$RatersEvaluated)),
     RaterUsableRate = if (attempted) sum(run$RaterUsable, na.rm = TRUE) / attempted else NA_real_,
@@ -1329,14 +1345,6 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   jml_contrasts <- if (isTRUE(ctx$has_jml_contrasts)) {
     getExportedValue("mfrmr", "mfrm_contrasts")
   } else NULL
-
-  make_anchor_df <- function(obs_raters) {
-    if (is.null(ctx$rater_anchors)) return(NULL)
-    keep_a <- intersect(names(ctx$rater_anchors), obs_raters)
-    if (!length(keep_a)) return(NULL)
-    data.frame(Facet = "Rater", Level = keep_a, Anchor = unname(ctx$rater_anchors[keep_a]),
-               stringsAsFactors = FALSE)
-  }
 
   use_bundle <- identical(ctx$halo_remedy, "bundle_sum")
   use_testlet <- identical(ctx$halo_remedy, "testlet_mml") && identical(ctx$method_i, "MML")
@@ -1443,7 +1451,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       } else {
         aud_b <- audit_rating_design(d, context_facets = fit_ctx_facets)
         comp_b[b] <- length(unique(aud_b$raters$Component))
-        link_b[b] <- audit_is_linked_or_anchored(aud_b$raters, names(ctx$rater_anchors))
+        link_b[b] <- audit_is_linked_or_anchored(aud_b$raters, names(ctx$rater_anchors), aud_b$examinees, names(ctx$person_anchors))
         valid[b] <- link_b[b] || ctx$audit_contrasts
       }
     }
@@ -1455,12 +1463,18 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       if (all(complete[valid])) {
         batch_start[valid] <- which(valid)[1L]
         out[valid] <- eng_fn(fit_design, score_mat[, valid, drop = FALSE], ctx$planned_anchor_df)
-      } else if (is.null(ctx$rater_anchors)) {
+      } else if (is.null(ctx$rater_anchors) && is.null(ctx$person_anchors)) {
         out[valid] <- eng_fn(realized[valid], NULL, NULL)
       } else {
         for (b in which(valid)) {
-          obs_r_b <- unique(realized[[b]]$Rater)
-          out[[b]] <- eng_fn(realized[b], NULL, make_anchor_df(obs_r_b))[[1L]]
+          anchors <- planning_anchor_table(realized[[b]], ctx$person_anchors, ctx$rater_anchors)
+          origins_conflict <- all(c("Person", "Rater") %in% anchors$Facet) &&
+            abs(ctx$anchor_offset + benchmark_rater_offset(realized[[b]], ctx$resolved_context_effects,
+                                                            ctx$resolved_step_facet, ctx$step_means)) > 1e-10
+          if (origins_conflict) {
+            out[[b]] <- structure(list(message = "incompatible_observed_anchor_origins", call = NULL),
+                                  class = c("mfrmplanr_design_error", "error", "condition"))
+          } else out[[b]] <- eng_fn(realized[b], NULL, anchors)[[1L]]
         }
       }
     }
@@ -1504,7 +1518,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     }, integer(1)))
   }
   compute_location_shift <- function(obs_rows_df, active_anchors, r_sev_vec) {
-    r_shift <- if (length(active_anchors) > 0L) 0 else mean(r_sev_vec[unique(obs_rows_df$Rater)])
+    if (any(obs_rows_df$Person %in% names(ctx$person_anchors))) return(0)
+    r_shift <- if (length(active_anchors) > 0L) ctx$anchor_offset else mean(r_sev_vec[unique(obs_rows_df$Rater)])
     ctx_shift <- sum(vapply(ctx$context_facets, function(f) {
       mean(ctx$resolved_context_effects[[f]][unique(obs_rows_df[[f]])])
     }, numeric(1)))
@@ -1552,6 +1567,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   bias_list <- if (!is.null(payload$bias)) as.list(payload$bias) else NULL
   diag_list <- if (ctx$keep_diagnostics) vector("list", nb) else NULL
 
+  free_person <- !ctx$design_people %in% names(ctx$person_anchors)
   all_p_obs <- rep.int(TRUE, n_dp)
   all_r_obs <- rep.int(TRUE, n_dr)
   planned_target_n <- if (!is.null(ctx$bias_target)) sum(ctx$target_design) else 0L
@@ -1582,9 +1598,9 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
         ctx$truth_shift
       }
       if (ctx$rater_panel == "random") {
-        obs_ab_vec <- ctx$ability_mean_vec[ctx$design_people]
-        obs_mean_ab <- mean(obs_ab_vec)
-        obs_homo_ab <- max(abs(obs_ab_vec - obs_mean_ab)) < 1e-12
+        obs_ab_vec <- ctx$ability_mean_vec[ctx$design_people[free_person]]
+        obs_mean_ab <- if (length(obs_ab_vec)) mean(obs_ab_vec) else NA_real_
+        obs_homo_ab <- length(obs_ab_vec) > 0L && max(abs(obs_ab_vec - obs_mean_ab)) < 1e-12
         res_list$TruthLocationShift[b] <- shift_i
         res_list$TruthPopulationMean[b] <- obs_mean_ab - shift_i
         if (ctx$pop_mode_i %in% c("fixed_standard_normal", "fixed_normal")) {
@@ -1608,7 +1624,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       res_list$ObservedRaters[b] <- sum(rater_observed)
       res_list$ObservedComponents[b] <- comp_vec[b]
       shift_i <- if (any(obs_col)) compute_location_shift(obs_df, obs_active_anchors, r_sev_i) else NA_real_
-      obs_ab_vec <- ctx$ability_mean_vec[ctx$design_people[person_observed]]
+      obs_ab_vec <- ctx$ability_mean_vec[ctx$design_people[person_observed & free_person]]
       obs_mean_ab <- if (length(obs_ab_vec)) mean(obs_ab_vec) else NA_real_
       obs_homo_ab <- length(obs_ab_vec) > 0L && max(abs(obs_ab_vec - obs_mean_ab)) < 1e-12
       res_list$TruthLocationShift[b] <- shift_i
@@ -1739,7 +1755,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
           )
         }
       }
-      if (ctx$audit_contrasts && miss_step == 0L) {
+      if (ctx$audit_contrasts && (miss_step == 0L ||
+          (length(ctx$person_anchors) && ctx$rating_max - ctx$rating_min == 1L))) {
         ci_sub <- list2DF(lapply(ci_list, `[`, indices_ci))
         obs_jml <- if (use_bundle) {
           if (is.null(fit_obs_batch)) fit_design else fit_design[fit_obs_batch[, b], , drop = FALSE]
@@ -1890,9 +1907,9 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
             hi_vec <- pmin(ctx$rating_max, est_fv + inf_f * (hi_vec - est_fv))
           }
           metrics <- fair_recovery(
-            est_fv,
-            payload$fair_truth_batch[, b],
-            lower = lo_vec, upper = hi_vec
+            est_fv[free_person],
+            payload$fair_truth_batch[free_person, b],
+            lower = lo_vec[free_person], upper = hi_vec[free_person]
           )
           for (column in names(metrics)) res_list[[column]][b] <- metrics[[column]]
         }
@@ -1905,6 +1922,11 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
         if (gate == "ready") ifelse(is.finite(persons), "evaluated", "nonfinite_score") else gate
       )
       if (gate == "ready") sc_list$Estimate[ix] <- persons + shift_i
+      fixed_ix <- which(!free_person & person_observed)
+      if (length(fixed_ix)) {
+        sc_list$Estimate[ix[fixed_ix]] <- unname(ctx$person_anchors[ctx$design_people[fixed_ix]])
+        sc_list$Status[ix[fixed_ix]] <- "fixed_by_design"
+      }
       if (!is.null(ctx$reference_plan)) {
         sc_list$FairStatus[ix] <- ifelse(person_observed, res_list$FairStatus[b], "not_observed")
         if (gate == "ready" && !is.null(fair) && !inherits(fair, "error")) {
@@ -1918,12 +1940,17 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       }
     }
 
+    fixed_origin <- any(obs_df$Person %in% names(ctx$person_anchors))
+    rater_truth <- loc_truth_rater(r_sev_i[ctx$design_raters])
+    if (fixed_origin) {
+      rater_truth <- rater_truth + benchmark_rater_offset(obs_df, ctx$resolved_context_effects,
+                                                          ctx$resolved_step_facet, ctx$step_means)
+    } else if (length(obs_active_anchors)) rater_truth <- rater_truth - ctx$anchor_offset
     recovery <- rating_recovery(
-      persons = persons,
-      true_persons = payload$ability_batch[, b] - shift_i,
+      persons = persons[free_person],
+      true_persons = payload$ability_batch[free_person, b] - shift_i,
       raters = stats::setNames(locations, ctx$design_raters),
-      true_raters = loc_truth_rater(r_sev_i[ctx$design_raters]) -
-        (if (length(obs_active_anchors)) ctx$anchor_offset else 0),
+      true_raters = rater_truth, fixed_origin = fixed_origin,
       gate = gate,
       rater_observed = rater_observed,
       anchored_raters = obs_active_anchors,
@@ -1937,8 +1964,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     if (gate == "ready" && !res_list$Usable[b]) {
       res_list$Reason[b] <- paste(c(
         ready_reasons,
-        if (any(!person_observed)) "unobserved_persons",
-        if (any(person_observed & !is.finite(persons))) "nonfinite_person_scores"
+        if (any(free_person & !person_observed)) "unobserved_persons",
+        if (any(free_person & person_observed & !is.finite(persons))) "nonfinite_person_scores"
       ), collapse = ", ")
     }
   }

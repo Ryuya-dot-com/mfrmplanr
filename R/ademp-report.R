@@ -96,7 +96,7 @@ format_ademp_report <- function(x,
     model_use <- match.arg(model)
     rater_panel <- match.arg(rater_panel)
     panel_mode <- rater_panel
-    methods_use <- unique(as.character(methods))
+    methods_use <- if (length(comp$person_anchors) && missing(methods)) "JML" else unique(as.character(methods))
     mml_pop_use <- if ("MML" %in% methods_use) mml_population else "not_applicable"
     mml_sd_use <- mml_fixed_sd
     ab_mean_use <- if (!is.null(params$ability_mean)) params$ability_mean else ability_mean
@@ -108,7 +108,7 @@ format_ademp_report <- function(x,
     c_miss_use <- cell_missing
     r_drop_use <- rater_dropout
     r_anc_use <- rater_anchors
-    r_con_use <- if (!is.null(rater_contrasts)) rater_contrasts else params$panel_contrast
+    r_con_use <- if (!is.null(rater_contrasts)) rater_contrasts else comp$rater_contrasts %||% params$panel_contrast
     c_con_use <- criterion_contrasts
     ref_use <- reference_plan
     bias_use <- bias_target
@@ -138,8 +138,12 @@ format_ademp_report <- function(x,
   }
 
   # Derive ability summary (within-person vs cohort dispersion)
+  if (length(comp$person_anchors) && length(ab_mean_use) > 1L)
+    ab_mean_use <- ab_mean_use[!names(ab_mean_use) %in% names(comp$person_anchors)]
+  all_fixed <- length(comp$person_anchors) && all(vapply(comp$designs, function(d)
+    all(d$Person %in% names(comp$person_anchors)), logical(1)))
   ab_homo <- length(ab_mean_use) <= 1L || max(abs(ab_mean_use - mean(ab_mean_use))) < 1e-12
-  ab_desc <- if (ab_homo) {
+  ab_desc <- if (all_fixed) "Every planned script has a known ability." else if (ab_homo) {
     sprintf("Homogeneous normal N(mean = %.3f, SD = %.3f logits)", mean(ab_mean_use), ab_sd_use)
   } else {
     marg_sd <- sqrt(ab_sd_use^2 + mean((ab_mean_use - mean(ab_mean_use))^2))
@@ -220,8 +224,8 @@ format_ademp_report <- function(x,
 
   # Estimands
   estimands <- c(
-    "- **`person_all` (Primary examinee precision):** Root-mean-square error (`PersonRMSE`) and squared correlation (`PersonR2`) on the fitted origin (`ability - TruthLocationShift`), requiring finite scores for *all* planned examinees.",
-    "- **`rater_panel` (Rater calibration precision):** Full-panel rater severity `RaterRMSE` (centered within unanchored panels; on the anchored origin for free raters when `rater_anchors` are active) and structural `ScaleRatio` (1.0 = unbiased logit scaling)."
+    "- **`person_all` (Primary examinee precision):** Root-mean-square error (`PersonRMSE`) and squared correlation (`PersonR2`) on the fitted origin (`ability - TruthLocationShift`), requiring finite scores for *all* planned examinees with freely estimated ability.",
+    "- **`rater_panel` (Rater calibration precision):** Full-panel rater severity `RaterRMSE` (centered within unanchored panels; on the anchored origin for free raters when rater or script anchors set the origin) and structural `ScaleRatio` (1.0 = unbiased logit scaling)."
   )
   if (!is.null(ref_use)) {
     estimands <- c(estimands, "- **`fair_all` (Common-reference expected score):** `FairRMSE`, `FairBias`, and conditional 95% interval coverage across equally/explicitly weighted common rater-by-context cells.")
@@ -368,6 +372,7 @@ format_ademp_report <- function(x,
     sprintf("- **Context facets:** %s", if (length(comp$context_facets)) paste(comp$context_facets, collapse = " x ") else "Holistic 2-facet (`Person x Rater`)"),
     sprintf("- **Rubric & thresholds:** %s", rubric_desc),
     sprintf("- **Examinee ability distribution:** %s", ab_desc),
+    if (length(comp$person_anchors)) sprintf("- %d calibrated scripts have fixed abilities in generation and ordinary JML fitting. The normal distribution describes free persons. Person recovery and decision denominators exclude the fixed scripts. Intervals condition on the supplied logits.", length(comp$person_anchors)),
     sprintf("- **Rater severity mechanism:** %s", panel_desc),
     sprintf("- **Local dependence / BN structure:** %s", bn_desc),
     sprintf("- **Missingness / dropout mechanism:** %s", miss_desc),

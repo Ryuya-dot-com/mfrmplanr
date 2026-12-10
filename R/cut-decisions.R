@@ -55,6 +55,7 @@ summarize_cut_decisions <- function(object, cuts, scale=c("person","fair"),
       }
       do.call(rbind,lapply(seq_along(labels),function(g) {
         member <- membership==g
+        if (!is.null(s$FixedAbility)) member <- member & !s$FixedAbility
         ok <- member & !is.na(true$pass) & !is.na(est$pass)
         t <- true$pass[ok];e <- est$pass[ok]
         data.frame(Design=s$Design[1L],Replicate=s$Replicate[1L],Scale=scale,Cut=cut,

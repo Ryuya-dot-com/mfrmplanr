@@ -7,7 +7,7 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
                                   max_essays_per_rater = NULL,
                                   connected = NULL,
                                   network = TRUE,
-                                  rater_panels = NULL) {
+                                  rater_panels = NULL, person_anchors = NULL, rater_contrasts = NULL) {
   topology <- unique(match.arg(topology, several.ok = TRUE))
   check_pos_vec <- function(x, nm, allow_zero = FALSE) {
     if (!is.numeric(x) || !is.null(dim(x)) || !length(x) || any(!is.finite(x)) ||
@@ -84,7 +84,7 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
     max_essays_per_rater = max_essays_per_rater,
     allow_varying_people = length(unique(p_vals)) > 1L,
     network = network,
-    rater_panels = rater_panels
+    rater_panels = rater_panels, person_anchors = person_anchors, rater_contrasts = rater_contrasts
   )
   comp$grid_spec <- do.call(rbind, rows)
   comp

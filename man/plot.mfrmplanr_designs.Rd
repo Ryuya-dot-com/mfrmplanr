@@ -28,12 +28,26 @@ interactive Plotly output.}
 \code{attr(p, "mfrmplanr_notes")}. For two-panel topologies
 (\code{"panel_share"} or \code{"anchor"}) or designs with two \code{rater_panels},
 dashed panel boundaries and cross-panel bridge examinees are highlighted.}
+\details{
+The shared-examinee matrix counts examinees scored by each distinct pair of
+raters. When no pairs share an examinee, the plot retains the rater IDs on
+both axes and reports the empty result. A single rater has no pair to compare.
+Scripts with fixed abilities can link a contrast even when its raters share no
+examinees; see the benchmark audit in \code{\link{compare_rating_designs}()}.
+
+On a static plot, use \code{ggplot2::labs()} to change the axis titles,
+legend titles or caption for the intended audience. To translate tick or
+legend entries, set labels on the corresponding scales and keep the original
+IDs as the data values. Use a font with glyphs for the chosen language when
+exporting. For an interactive plot, customize the static plot before
+conversion with \code{plotly::ggplotly()}, or edit the widget layout.
+}
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{plot_design_information}}}
 \examples{
 if (requireNamespace("ggplot2", quietly = TRUE)) {
   d <- create_rating_design(12, 4, c("Content", "Language"))
   comparison <- compare_rating_designs(list(planned = d), max_essays_per_rater = 6)
   p <- plot(comparison, order = "component")
-  print(p)
+  print(p + ggplot2::labs(x = "Scorer", y = "Script"))
 }
 }

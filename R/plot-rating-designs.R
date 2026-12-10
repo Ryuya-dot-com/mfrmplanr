@@ -109,16 +109,26 @@ plot.mfrmplanr_designs <- function(x, y = NULL,
     counts$Other <- factor(raters[counts$b], levels = rev(raters))
     grad_cols <- if (palette == "monochrome") c("#E0E0E0", "#222222") else
       if (palette == "viridis") c("#B5DE2B", "#31688E") else c("#C6DBEF", "#084594")
-    p <- ggplot2::ggplot(counts, ggplot2::aes(x = Rater, y = Other, fill = Shared)) +
-      ggplot2::geom_tile() +
-      ggplot2::scale_fill_gradient(low = grad_cols[1L], high = grad_cols[2L]) +
-      ggplot2::labs(x = "Rater", y = "Rater", fill = "Shared examinees")
+    p <- ggplot2::ggplot(counts, ggplot2::aes(x = Rater, y = Other)) +
+      ggplot2::labs(x = "Rater", y = "Rater")
+    if (nrow(counts)) {
+      p <- p + ggplot2::geom_tile(ggplot2::aes(fill = Shared)) +
+        ggplot2::scale_fill_gradient(low = grad_cols[1L], high = grad_cols[2L]) +
+        ggplot2::labs(fill = "Shared examinees")
+    } else {
+      axes <- data.frame(Rater = factor(raters, levels = raters),
+                         Other = factor(raters, levels = rev(raters)))
+      p <- p + ggplot2::geom_blank(data = axes) +
+        ggplot2::labs(caption = "No examinees are assigned to more than one rater.")
+    }
     if (is.finite(b_pos)) {
       p <- p +
         ggplot2::geom_vline(xintercept = b_pos, linetype = "dashed", colour = "#475569", linewidth = 0.55) +
         ggplot2::geom_hline(yintercept = length(raters) - length(panel_a) + 0.5,
                             linetype = "dashed", colour = "#475569", linewidth = 0.55)
     }
+    if (length(x$person_anchors))
+      notes <- c(notes, "See the benchmark audit for contrasts linked by fixed script abilities.")
     notes <- c(notes, "Off-diagonal blanks mean zero shared examinees; diagonal cells are omitted.",
                "Sharing does not imply that the same context cells are assigned to both raters.")
   } else {
@@ -141,7 +151,15 @@ plot.mfrmplanr_designs <- function(x, y = NULL,
   if (type != "workload") p <- p + ggplot2::scale_y_discrete(drop = FALSE)
   attr(p, "mfrmplanr_notes") <- notes
   attr(p, "mfrm_notes") <- notes
-  if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
+  if (isTRUE(interactive)) {
+    widget <- mfrmplanr_to_plotly(p)
+    if (type == "shared" && !nrow(counts)) {
+      widget <- plotly::add_annotations(widget, text = p$labels$caption,
+                                        x = 0.5, y = 0.5, xref = "paper", yref = "paper",
+                                        showarrow = FALSE, inherit = FALSE)
+    }
+    return(widget)
+  }
   p
 }
 utils::globalVariables(c("Rater", "Person", "Rubric", "Role", "Other", "Shared", "Essays"))

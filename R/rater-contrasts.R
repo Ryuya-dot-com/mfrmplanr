@@ -166,7 +166,19 @@ summarize_rater_contrasts <- function(rows, tolerance = NULL) {
   out <- lapply(seq_len(nrow(groups)), function(i) {
     r <- rows[rows$Design == groups$Design[i] & rows$Contrast == groups$Contrast[i], ]
     provided <- r$Provided
-    covered <- provided & !is.na(r$Covered) & r$Covered
+    covered <- provided & r$Covered
+    p <- r[provided, , drop = FALSE]
+    endpoints_known <- all(c("Truth", "Lower", "Upper") %in% names(p)) &&
+      all(is.finite(p$Truth) & is.finite(p$Lower) & is.finite(p$Upper)) && !anyNA(p$Covered)
+    above <- below <- if (nrow(p)) NA_integer_ else 0L
+    if (endpoints_known) {
+      above <- sum(p$Lower > p$Truth)
+      below <- sum(p$Upper < p$Truth)
+    }
+    paired <- is.finite(p$Estimate) & is.finite(p$Truth) & is.finite(p$SE) & p$SE >= 0
+    errors <- (p$Estimate - p$Truth)[paired]
+    error_sd <- stats::sd(errors)
+    rms_se <- sqrt(finite_mean(p$SE[paired]^2))
     base <- data.frame(
       Design = groups$Design[i], Contrast = groups$Contrast[i], Level = r$Level[1L],
       Planned = nrow(r), Attempted = sum(r$Attempted),
@@ -174,6 +186,8 @@ summarize_rater_contrasts <- function(rows, tolerance = NULL) {
       Estimated = if ("Estimate" %in% names(r)) sum(is.finite(r$Estimate)) else NA_integer_,
       IntervalBasis = if (is.null(r$IntervalBasis)) "unrecorded" else r$IntervalBasis[1L],
       JMLVerifiedProvided = if (identical(r$IntervalBasis[1L], "target_specific_JML")) sum(provided) else NA_integer_,
+      Unidentified = sum(r$Status == "unidentified_contrast", na.rm = TRUE),
+      NoFiniteMLE = sum(r$Status == "no_finite_contrast_mle", na.rm = TRUE),
       Provided = sum(provided), Covered = sum(covered),
       ProvisionRate = mean(provided),
       ProvisionMCSE = sqrt(mean(provided) * (1 - mean(provided)) / nrow(r)),
@@ -186,6 +200,13 @@ summarize_rater_contrasts <- function(rows, tolerance = NULL) {
       MeanWidth = finite_mean(r$Upper - r$Lower), WidthMCSE = mcse(r$Upper - r$Lower),
       stringsAsFactors = FALSE
     )
+    base$AboveTruth <- above
+    base$BelowTruth <- below
+    base$DiagnosticReplicates <- length(errors)
+    base$DiagnosticBias <- finite_mean(errors)
+    base$ErrorSD <- error_sd
+    base$RMSSE <- rms_se
+    base$SEToErrorSD <- if (is.finite(error_sd) && error_sd > 0) rms_se / error_sd else NA_real_
     if (is.null(tolerance)) return(base)
     sig_pos <- provided & is.finite(r$Lower) & r$Lower > tolerance
     sig_neg <- provided & is.finite(r$Upper) & r$Upper < -tolerance

@@ -16,7 +16,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
                                     rater_mean = 0, rater_sd = NULL,
                                     context_severity = NULL, candidate_rows = NULL,
                                     legacy_cell_loss = FALSE, bias_target = NULL,
-                                    omit_complete_observed = FALSE) {
+                                    omit_complete_observed = FALSE, person_anchors = NULL) {
   rater_panel <- match.arg(rater_panel)
   old_kind <- RNGkind()
   check_normal_rng(old_kind)
@@ -121,6 +121,7 @@ simulation_stream_draws <- function(cells, people, raters, criteria = NULL, ids,
     streams[[column]] <- stream
     assign(".Random.seed", stream, envir = .GlobalEnv)
     ability[, column] <- stats::rnorm(length(people), ability_mean, ability_sd)
+    if (length(person_anchors)) ability[names(person_anchors), column] <- person_anchors
     substream <- stream
 
     # Optional random rater-panel draw from population N(rater_mean, rater_sd^2)

@@ -19,6 +19,33 @@ Many-Facet Rasch Model (MFRM) scenario.
 
 *(For binary 0/1 participant-by-item GLMM sample-size planning without rater facets, see `glmmplanr`.)*
 
+### Planning with calibrated scripts
+
+If each panel rates different scripts, externally calibrated scripts on a
+common logit scale can still support a comparison of panel severity. In this
+binary example each rater scores four scripts. Two per rater have known ability.
+
+```r
+roster <- data.frame(Person = letters[1:8], Rater = rep(c("A", "B"), each = 4))
+plan <- compare_rating_designs(
+  list(two_panels = roster),
+  person_anchors = c(a = 0, b = 0, e = 0, f = 0),
+  rater_contrasts = list(B_minus_A = c(A = -1, B = 1))
+)
+plan$audits$two_panels$benchmarks
+sim <- simulate_rating_designs(plan, thresholds = 0, rater_severity = c(A = 0, B = 0),
+                               nsim = 100, seed = 42)
+summary(sim, type = "contrasts")
+suggest_bridge_assignments(plan, n_add = 1, criterion = "contrast_optimal")
+```
+
+Here a finite contrast requires each rater to award both scores on their two
+benchmarks. Its probability is 1/4 under the specified generating model.
+The audit can establish a structural link before scoring. The simulation
+estimates interval availability and coverage over repeated scoring. The R
+simulation uses ordinary JML in `mfrmr >= 0.4.1.9000` and treats the supplied
+abilities as known. Use unique script IDs if each response has its own logit.
+
 ### Quick Start in 3 Steps
 
 To explore interactively without writing R code, open the [Standalone Web Planner](https://ryuya-dot-com.github.io/mfrmplanr/app/) or run `mfrmplanr::launch_planner()` and click one of the **Quick Start by Goal** cards at the top of the screen.
@@ -96,11 +123,9 @@ matched the reference EM flags for a shared drift variance. Both were faster
 in nine of ten designs. EM was faster when all six raters shifted abruptly by
 three logits. With rater-specific variances, the engine's existing EM was
 faster on all six designs examined (2,400 of the same rosters).
-The current planner accepts the two `eb_method` settings above. The tested
-designs, numerical tolerances and drift-detection results are described in
-`?simulate_drift_design` and the Japanese guide.
-日本語の判断ガイドと、同じ採点票で設定を比較する例は
-`help("drift_solver_guide_ja", package = "mfrmplanr")` で開けます。
+The current planner accepts the two `eb_method` settings above. For the tested
+designs, numerical tolerances, drift-detection results and a worked comparison
+on the same roster, see `?drift_solver_guide`.
 
 ### Installation
 
@@ -681,6 +706,22 @@ planned replications. `simulation$contrast_intervals` retains individual
 results and non-provision reasons. Normal Wald intervals use the full model
 covariance, including covariance between raters. They are marginal intervals;
 small simulations verify functionality, not nominal coverage guarantees.
+
+Use `plot(simulation, type = "coverage", contrast = "a_minus_b")` to compare
+the number of intervals returned per planned run, coverage among returned
+intervals, and coverage across all planned runs. Each panel prints the counts.
+When no interval is returned, conditional coverage appears as `0/0`. The bars
+show 95% Wilson intervals for Monte Carlo uncertainty, and the dashed line
+marks the nominal contrast interval level in the conditional panel.
+Use `language = "ja"` for Japanese coverage plot labels or `interactive = TRUE`
+for a Plotly widget.
+
+To investigate undercoverage, inspect `AboveTruth` and `BelowTruth` in
+`summary(simulation, type = "contrasts")`. These count intervals lying wholly
+on either side of their generating contrast. On the same diagnostic subset,
+`DiagnosticBias` measures the mean signed error and `SEToErrorSD` compares
+the root mean squared reported SE with the empirical SD of those errors.
+`DiagnosticReplicates` gives the number contributing to this comparison.
 
 With mfrmr 0.4.1 or later, ordinary JML checks each requested contrast on the
 ratings retained in that replication. The following example compares the mean

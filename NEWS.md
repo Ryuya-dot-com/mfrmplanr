@@ -1,3 +1,40 @@
+# mfrmplanr 0.3.0.9003
+
+* Contrast summaries count intervals lying wholly above and below the
+  generating truth. They compare bias, empirical error SD and root mean
+  squared model SE on the same set of provided intervals, including
+  simulations where the generating contrast varies by replication.
+
+# mfrmplanr 0.3.0.9002
+
+* Contrast coverage plots show provision, conditional coverage, and coverage
+  over all planned runs with counts and pointwise Wilson Monte Carlo intervals.
+  Static and interactive versions support English and Japanese labels.
+  Unknown coverage outcomes in saved results propagate to coverage summaries.
+* The three-zone contrast plot now labels the requested interval level when
+  it differs from 95%.
+
+# mfrmplanr 0.3.0.9001
+
+* The English `?drift_solver_guide` documents solver choices and the
+  denominators for daily drift flags. The previous help topic still resolves.
+  Drift simulations support zero drifting raters and report the number of
+  rosters contributing to each rate. Rosters with unavailable flags for a
+  target do not contribute to its rate. Invalid anchor counts and counts of
+  drifting raters are rejected.
+* Shared-examinee plots retain the rater axes when no scripts are shared,
+  including interactive plots.
+
+# mfrmplanr 0.3.0.9000
+
+* Named `person_anchors` in candidate rosters describe externally calibrated
+  scripts. Assignment audits show component and panel exposure and identify
+  individual benchmarks supporting a rater contrast. Ordinary JML planning
+  generates and fits those abilities at their supplied values. Progress audits
+  use the benchmarks observed so far, and top-up suggestions compare a shared
+  script with an additional benchmark under the same rater capacity. Person
+  recovery summaries exclude supplied abilities.
+
 # mfrmplanr 0.3.0
 
 * `simulate_drift_design()` accepts `maxit` and `eb_method` for each dynamic

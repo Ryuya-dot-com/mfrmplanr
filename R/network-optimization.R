@@ -1,12 +1,13 @@
 # Mathematical optimization of sparse assignment networks, K >= 3 multi-panel
 # linking topologies, and sequential operational progress monitoring.
 
-rater_reduced_laplacian <- function(A) {
+rater_reduced_laplacian <- function(A, fixed_ids = NULL) {
   # Reduced rater information Laplacian after profiling examinee intercepts:
   # L_R = diag(colSums(A)) - A' diag(1 / rowSums(A)) A
   m_p <- rowSums(A)
   d_r <- colSums(A)
   inv_m <- ifelse(m_p > 0, 1 / m_p, 0)
+  inv_m[rownames(A) %in% fixed_ids] <- 0
   L <- diag(d_r, nrow = ncol(A)) - crossprod(A, A * inv_m)
   0.5 * (L + t(L))
 }
@@ -571,12 +572,21 @@ audit_scoring_progress <- function(planned_design,
                                    observed_data,
                                    score_col = "Score",
                                    rater_panels = NULL,
-                                   contrast_weights = NULL) {
+                                   contrast_weights = NULL, person_anchors = NULL) {
   if (inherits(planned_design, "mfrmplanr_multi_panel") && is.null(rater_panels)) {
     rater_panels <- planned_design$rater_panels
     if (is.null(contrast_weights)) contrast_weights <- planned_design$contrasts_vs_ref
   }
   plan_df <- extract_planned_df(planned_design)
+  if (inherits(planned_design, "mfrmplanr_designs")) {
+    if (missing(person_anchors)) person_anchors <- planned_design$person_anchors
+    if (missing(contrast_weights)) contrast_weights <- planned_design$rater_contrasts
+  }
+  person_anchors <- validate_person_anchors(person_anchors, unique(as.character(plan_df$Person)))
+  if (inherits(planned_design, "mfrmplanr_designs") && missing(rater_panels))
+    rater_panels <- planned_design$rater_panels
+  if (length(person_anchors) && is.null(contrast_weights))
+    contrast_weights <- benchmark_panel_contrasts(rater_panels, unique(as.character(plan_df$Rater)))
   if (!is.data.frame(observed_data) || !all(c("Person", "Rater") %in% names(observed_data))) {
     stop("`observed_data` must be a data.frame containing 'Person' and 'Rater'.", call. = FALSE)
   }
@@ -661,16 +671,17 @@ audit_scoring_progress <- function(planned_design,
   contrast_tbl <- NULL
   if (!is.null(contrast_weights)) {
     cw_list <- if (is.list(contrast_weights)) contrast_weights else list(Contrast = contrast_weights)
-    dec_plan <- pseudoinverse_psd(L_plan)
-    dec_obs <- pseudoinverse_psd(L_obs)
+    if (is.null(names(cw_list))) names(cw_list) <- paste0("Contrast", seq_along(cw_list))
+    validate_rater_contrasts(cw_list, list(plan_df))
+    dec_plan <- pseudoinverse_psd(rater_reduced_laplacian(A_plan, names(person_anchors)))
+    dec_obs <- pseudoinverse_psd(rater_reduced_laplacian(A_obs, names(person_anchors)))
     contrast_tbl <- do.call(rbind, lapply(names(cw_list), function(nm) {
       w <- cw_list[[nm]]
       w_vec <- stats::setNames(numeric(R), all_r)
       w_vec[intersect(names(w), all_r)] <- w[intersect(names(w), all_r)]
-      id_plan <- ncol(dec_plan$null_basis) <= 1L || max(abs(crossprod(w_vec, dec_plan$null_basis[, -1L, drop = FALSE])), 0) < 1e-6
-      # Check exact nullspace projection
-      leak_plan <- if (ncol(dec_plan$null_basis) > 0L) max(abs(crossprod(w_vec, dec_plan$null_basis))) else 0
-      leak_obs <- if (ncol(dec_obs$null_basis) > 0L) max(abs(crossprod(w_vec, dec_obs$null_basis))) else 0
+      # Scale only the estimability test to make it invariant to the weight units.
+      leak_plan <- if (ncol(dec_plan$null_basis) > 0L) max(abs(crossprod(w_vec / max(abs(w_vec)), dec_plan$null_basis))) else 0
+      leak_obs <- if (ncol(dec_obs$null_basis) > 0L) max(abs(crossprod(w_vec / max(abs(w_vec)), dec_obs$null_basis))) else 0
       se_plan <- if (leak_plan < 1e-6) sqrt(max(0, as.double(crossprod(w_vec, dec_plan$pinv %*% w_vec)))) else NA_real_
       se_obs <- if (leak_obs < 1e-6 && all(names(w)[w != 0] %in% all_r[active_r])) {
         sqrt(max(0, as.double(crossprod(w_vec, dec_obs$pinv %*% w_vec))))
@@ -701,6 +712,10 @@ audit_scoring_progress <- function(planned_design,
     stringsAsFactors = FALSE
   )
 
+  if (length(person_anchors)) {
+    overview$PlannedBenchmarkScripts <- sum(rowSums(A_plan)[names(person_anchors)] > 0)
+    overview$ObservedBenchmarkScripts <- sum(rowSums(A_obs)[names(person_anchors)] > 0)
+  }
   structure(
     list(
       overview = overview,
@@ -736,7 +751,7 @@ suggest_bridge_assignments <- function(planned_design,
                                        score_col = "Score",
                                        rater_capacity = NULL,
                                        criterion = c("A_optimal", "contrast_optimal", "fiedler"),
-                                       contrast_weights = NULL) {
+                                       contrast_weights = NULL, person_anchors = NULL) {
   criterion <- match.arg(criterion)
   if (!whole_number(n_add) || n_add < 1L) {
     stop("`n_add` must be a positive whole number.", call. = FALSE)
@@ -746,6 +761,11 @@ suggest_bridge_assignments <- function(planned_design,
     contrast_weights <- planned_design$contrasts_vs_ref
   }
   plan_df <- extract_planned_df(planned_design)
+  if (inherits(planned_design, "mfrmplanr_designs")) {
+    if (missing(person_anchors)) person_anchors <- planned_design$person_anchors
+    if (missing(contrast_weights)) contrast_weights <- planned_design$rater_contrasts
+  }
+  person_anchors <- validate_person_anchors(person_anchors, unique(as.character(plan_df$Person)))
   base_df <- if (is.null(observed_data)) {
     plan_df
   } else {
@@ -778,10 +798,14 @@ suggest_bridge_assignments <- function(planned_design,
 
   C_mat <- NULL
   if (criterion == "contrast_optimal") {
+    if (is.null(contrast_weights) && inherits(planned_design, "mfrmplanr_designs"))
+      contrast_weights <- benchmark_panel_contrasts(planned_design$rater_panels, all_r)
     if (is.null(contrast_weights)) {
       stop("Supply `contrast_weights` when `criterion = 'contrast_optimal'`.", call. = FALSE)
     }
     cw_list <- if (is.list(contrast_weights)) contrast_weights else list(target = contrast_weights)
+    if (is.null(names(cw_list))) names(cw_list) <- paste0("Contrast", seq_along(cw_list))
+    validate_rater_contrasts(cw_list, list(plan_df))
     C_mat <- matrix(0, nrow = R, ncol = length(cw_list), dimnames = list(all_r, NULL))
     for (j in seq_along(cw_list)) {
       w <- cw_list[[j]]
@@ -789,8 +813,24 @@ suggest_bridge_assignments <- function(planned_design,
     }
   }
 
-  L_init <- rater_reduced_laplacian(A)
-  cur <- laplacian_objective(L_init, criterion, C_mat)
+  fixed_ids <- names(person_anchors)
+  grounded <- length(fixed_ids) > 0L && criterion != "fiedler"
+  objective <- function(L) {
+    if (grounded) return(benchmark_bridge_objective(L, C_mat))
+    out <- laplacian_objective(L, criterion, C_mat)
+    out$unresolved <- 0
+    out
+  }
+  base_state <- function(A) {
+    raw <- laplacian_objective(rater_reduced_laplacian(A), "A_optimal")
+    out <- list(connected = raw$connected, fiedler = raw$fiedler, mean_rater_var = raw$trace_pinv)
+    if (length(fixed_ids)) {
+      obj <- benchmark_bridge_objective(rater_reduced_laplacian(A, fixed_ids), C_mat)
+      out$benchmark_variance <- if (obj$unresolved < 1e-12) obj$loss else NA_real_
+    }
+    out
+  }
+  cur <- base_state(A)
   init_state <- cur
   added_rows <- list()
 
@@ -798,16 +838,17 @@ suggest_bridge_assignments <- function(planned_design,
     elig_r <- which(colSums(A) < cap)
     if (!length(elig_r)) break
     # Candidate examinees: prefer examinees already scored by >= 1 rater so adding 1 rater immediately creates a bridge!
-    scored_p <- which(rowSums(A) >= 1L & rowSums(A) < R)
+    scored_p <- which((rowSums(A) >= 1L | all_p %in% fixed_ids) & rowSums(A) < R)
     cand_p <- if (length(scored_p) > 0L) scored_p else seq_len(P)
     # Representative subset of examinees per unique rater-incidence pattern avoids redundant evaluations!
     pat_keys <- apply(A[cand_p, , drop = FALSE], 1L, paste, collapse = "")
+    if (grounded) pat_keys <- paste(pat_keys, all_p[cand_p] %in% fixed_ids)
     rep_p <- cand_p[!duplicated(pat_keys)]
 
+    best_unresolved <- Inf
     best_loss <- Inf
     best_pair <- NULL
-    best_obj <- NULL
-    L_cur <- rater_reduced_laplacian(A)
+    L_cur <- rater_reduced_laplacian(A, if (grounded) fixed_ids)
 
     for (p_i in rep_p) {
       free_r <- elig_r[A[p_i, elig_r] == 0L]
@@ -816,31 +857,34 @@ suggest_bridge_assignments <- function(planned_design,
       m_old <- length(old_r)
       for (r_j in free_r) {
         L_try <- L_cur
-        if (m_old > 0L) L_try[old_r, old_r] <- L_try[old_r, old_r] + (1 / m_old)
-        new_r <- c(old_r, r_j)
-        m_new <- m_old + 1L
         L_try[r_j, r_j] <- L_try[r_j, r_j] + 1
-        L_try[new_r, new_r] <- L_try[new_r, new_r] - (1 / m_new)
-        ev <- laplacian_objective(L_try, criterion, C_mat)
-        if (ev$loss < best_loss - 1e-12) {
+        if (!(grounded && all_p[p_i] %in% fixed_ids)) {
+          if (m_old > 0L) L_try[old_r, old_r] <- L_try[old_r, old_r] + 1 / m_old
+          new_r <- c(old_r, r_j)
+          L_try[new_r, new_r] <- L_try[new_r, new_r] - 1 / length(new_r)
+        }
+        ev <- objective(L_try)
+        if (ev$unresolved < best_unresolved - 1e-12 ||
+            (abs(ev$unresolved - best_unresolved) < 1e-12 && ev$loss < best_loss - 1e-12)) {
+          best_unresolved <- ev$unresolved
           best_loss <- ev$loss
           best_pair <- c(p_i, r_j)
-          best_obj <- ev
         }
       }
     }
     if (is.null(best_pair)) break
     A[best_pair[1L], best_pair[2L]] <- 1L
-    cur <- best_obj
+    cur <- base_state(A)
     added_rows[[length(added_rows) + 1L]] <- data.frame(
       Step = step,
       Person = all_p[best_pair[1L]],
       Rater = all_r[best_pair[2L]],
       ConnectedAfter = cur$connected,
       FiedlerAfter = cur$fiedler,
-      MeanRaterVarAfter = cur$trace_pinv,
+      MeanRaterVarAfter = cur$mean_rater_var,
       stringsAsFactors = FALSE
     )
+    if (length(fixed_ids)) added_rows[[step]]$BenchmarkVarianceAfter <- cur$benchmark_variance
   }
 
   rec_df <- if (length(added_rows)) do.call(rbind, added_rows) else data.frame(
@@ -848,6 +892,10 @@ suggest_bridge_assignments <- function(planned_design,
     ConnectedAfter = logical(), FiedlerAfter = numeric(), MeanRaterVarAfter = numeric(),
     stringsAsFactors = FALSE
   )
+  if (length(fixed_ids)) {
+    rec_df$BenchmarkScript <- rec_df$Person %in% fixed_ids
+    if (!nrow(rec_df)) rec_df$BenchmarkVarianceAfter <- numeric()
+  }
   ctx_facets <- setdiff(names(plan_df), c("Person", "Rater"))
   augmented_df <- if (nrow(rec_df) > 0L) {
     ctx_lvls <- lapply(stats::setNames(ctx_facets, ctx_facets), function(f) unique(plan_df[[f]]))
@@ -866,7 +914,6 @@ suggest_bridge_assignments <- function(planned_design,
   list(
     recommendations = rec_df,
     augmented_design = augmented_df,
-    before = list(connected = init_state$connected, fiedler = init_state$fiedler, mean_rater_var = init_state$trace_pinv),
-    after = list(connected = cur$connected, fiedler = cur$fiedler, mean_rater_var = cur$trace_pinv)
+    before = init_state, after = cur
   )
 }

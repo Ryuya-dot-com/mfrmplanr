@@ -21,10 +21,12 @@ summary_precision <- function(object, targets, metric=c("person_error","fair_err
   out <- lapply(groups, function(indices) {
     x <- r[indices, , drop = FALSE]
     do.call(rbind, lapply(targets, function(goal) {
-    available<-is.finite(x$Value)
+    planned <- rep(TRUE, nrow(x))
+    if (!is.null(x$FixedAbility)) planned <- !x$FixedAbility
+    available<-planned & is.finite(x$Value)
     hit<-available & !cut_pass(x$Value,goal,FALSE,tolerance)$pass
     hit[is.na(hit)]<-FALSE
-    counts<-lapply(split(seq_len(nrow(x)),x$Replicate),function(k)c(Planned=length(k),Available=sum(available[k]),Met=sum(hit[k])))
+    counts<-lapply(split(seq_len(nrow(x)),x$Replicate),function(k)c(Planned=sum(planned[k]),Available=sum(available[k]),Met=sum(hit[k])))
     counts<-do.call(rbind,counts)
     conditional<-replication_ratio(counts[,"Met"],counts[,"Available"])
     overall<-replication_ratio(counts[,"Met"],counts[,"Planned"])

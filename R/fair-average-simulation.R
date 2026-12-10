@@ -75,7 +75,7 @@ true_fair_average <- function(theta, plan, severity, difficulty = NULL, steps, r
 fair_recovery <- function(estimate, truth, lower = NULL, upper = NULL) {
   ok <- is.finite(estimate)
   error <- estimate[ok] - truth[ok]
-  full <- all(ok)
+  full <- length(ok) > 0L && all(ok)
   out <- list(
     FairEvaluated = sum(ok),
     FairRMSE = if (full) sqrt(mean(error^2)) else NA_real_,
@@ -102,7 +102,7 @@ summarize_fair_simulation <- function(run) {
     MeanPartialFairRMSE = finite_mean(run$PartialFairRMSE),
     PartialFairMCSE = mcse(run$PartialFairRMSE),
     FairEvaluatedScores = sum(as.double(run$FairEvaluated)),
-    FairEvaluationRate = sum(as.double(run$FairEvaluated)) / sum(as.double(run$PersonsPlanned)),
+    FairEvaluationRate = if (any(run$PersonsPlanned > 0L)) sum(as.double(run$FairEvaluated)) / sum(as.double(run$PersonsPlanned)) else NA_real_,
     FairCompleteRate = sum(is.finite(run$FairRMSE)) / nrow(run)
   )
   if ("FairCoverage" %in% names(run)) {

@@ -326,10 +326,19 @@ simulate_drift_design <- function(n_waves = 4L,
   if (raters_per_examinee < 2L || raters_per_examinee > n_raters) {
     stop("`raters_per_examinee` must lie in 2..n_raters.", call. = FALSE)
   }
-  anc_candidates <- unique(as.integer(daily_anchors))
-  if (any(!is.finite(anc_candidates) | anc_candidates < 0L)) {
-    stop("`daily_anchors` must contain nonnegative integers.", call. = FALSE)
+  if (n_cat < 2L) stop("`n_cat` must be at least 2.", call. = FALSE)
+  if (!whole_number(drifting_raters) || drifting_raters < 0L || drifting_raters > n_raters)
+    stop("`drifting_raters` must be a whole number from 0 to n_raters.", call. = FALSE)
+  if (!is.numeric(daily_anchors) || !is.null(dim(daily_anchors)) || !length(daily_anchors) ||
+      any(!is.finite(daily_anchors)) || any(daily_anchors < 0 | daily_anchors != trunc(daily_anchors)) ||
+      any(daily_anchors > .Machine$integer.max - examinees_per_wave))
+    stop("`daily_anchors` must contain nonnegative whole counts that fit the wave roster.", call. = FALSE)
+  for (nm in c("drift_threshold", "drift_sd")) {
+    value <- get(nm, inherits = FALSE)
+    if (!is.numeric(value) || length(value) != 1L || !is.finite(value) || value < 0)
+      stop("`", nm, "` must be a finite nonnegative number.", call. = FALSE)
   }
+  anc_candidates <- unique(as.integer(daily_anchors))
 
   old_seed <- if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
     get(".Random.seed", envir = globalenv(), inherits = FALSE)
@@ -358,8 +367,7 @@ simulate_drift_design <- function(n_waves = 4L,
   cum_s <- c(0, cumsum(base_steps))
   r_base <- exact_sd_quantiles(r_ids, rater_sd)
   c_dif <- exact_sd_quantiles(c_ids, 0.25)
-  n_drift_r <- min(Rn, max(1L, as.integer(drifting_raters)))
-  drift_r_idx <- seq_len(n_drift_r)
+  drift_r_idx <- seq_len(drifting_raters)
 
   eval_fair_wave1 <- function(theta_v, b_r_wave1) {
     acc <- numeric(length(theta_v))
@@ -403,20 +411,21 @@ simulate_drift_design <- function(n_waves = 4L,
     for (rep_i in seq_len(as.integer(nsim))) {
       # Construct R x Tn rater severity trajectory beta_rt
       beta_rt <- matrix(r_base, nrow = Rn, ncol = Tn, dimnames = list(r_ids, wave_labels))
+      peak_change <- numeric(Rn)
       for (r in drift_r_idx) {
         sgn <- if (r %% 2L == 1L) 1 else -1
         if (drift_mode == "linear") {
-          beta_rt[r, ] <- r_base[r] + sgn * seq(0, drift_sd * sqrt(Tn), length.out = Tn)
+          change <- sgn * seq(0, drift_sd * sqrt(Tn), length.out = Tn)
         } else if (drift_mode == "shock") {
-          shk <- c(rep(0, floor(Tn / 2)), rep(sgn * max(drift_threshold + 0.15, 2 * drift_sd), Tn - floor(Tn / 2)))
-          beta_rt[r, ] <- r_base[r] + shk
+          change <- c(rep(0, floor(Tn / 2)), rep(sgn * max(drift_threshold + 0.15, 2 * drift_sd), Tn - floor(Tn / 2)))
         } else {
-          dev <- 0
+          change <- numeric(Tn)
           for (t in 2:Tn) {
-            dev <- drift_rho * dev + stats::rnorm(1L, sgn * 0.5 * drift_sd, drift_sd)
-            beta_rt[r, t] <- r_base[r] + dev
+            change[t] <- drift_rho * change[t - 1L] + stats::rnorm(1L, sgn * 0.5 * drift_sd, drift_sd)
           }
         }
+        beta_rt[r, ] <- r_base[r] + change
+        peak_change[r] <- max(abs(change))
       }
 
       th_true <- stats::rnorm(P_tot, 0, ability_sd)
@@ -470,9 +479,9 @@ simulate_drift_design <- function(n_waves = 4L,
         rd_tbl <- fit_dr$rater_drift_table
         if (is.data.frame(rd_tbl) && "Flagged" %in% names(rd_tbl)) {
           fl <- rd_tbl$Flagged[match(r_ids, rd_tbl$Rater)]
-          true_drifted <- apply(abs(beta_rt - beta_rt[, 1L]), 1L, max) >= drift_threshold
-          if (any(true_drifted)) det_rate[rep_i] <- mean(fl[true_drifted] %in% TRUE)
-          if (any(!true_drifted)) false_flag_rate[rep_i] <- mean(fl[!true_drifted] %in% TRUE)
+          true_drifted <- peak_change > 0 & peak_change >= drift_threshold
+          if (any(true_drifted)) det_rate[rep_i] <- mean(fl[true_drifted])
+          if (any(!true_drifted)) false_flag_rate[rep_i] <- mean(fl[!true_drifted])
         }
       }
     }
@@ -489,6 +498,8 @@ simulate_drift_design <- function(n_waves = 4L,
       TrajectoryRMSE_Drift = finite_mean(traj_rmse_drift),
       FairRMSE_Static = finite_mean(fair_rmse_static),
       FairRMSE_Drift = finite_mean(fair_rmse_drift),
+      DriftDetectionEvaluated = sum(is.finite(det_rate)),
+      StableFalseFlagEvaluated = sum(is.finite(false_flag_rate)),
       DriftDetectionRate = finite_mean(det_rate),
       StableRaterFalseFlagRate = finite_mean(false_flag_rate),
       DriftMaxIterations = maxit,
@@ -505,7 +516,7 @@ simulate_drift_design <- function(n_waves = 4L,
       settings = list(
         n_waves = Tn, examinees_per_wave = Pw, n_raters = Rn,
         drift_mode = drift_mode, drift_sd = drift_sd, drift_threshold = drift_threshold,
-        maxit = maxit, eb_method = eb_method
+        drifting_raters = drifting_raters, maxit = maxit, eb_method = eb_method
       )
     ),
     class = "mfrmplanr_drift_simulation"

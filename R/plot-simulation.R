@@ -1,5 +1,5 @@
 plot.mfrmplanr_simulation <- function(x, y = NULL,
-                                     type = c("precision", "availability", "overview", "error", "difference", "contrasts"),
+                                     type = c("precision", "availability", "overview", "error", "difference", "contrasts", "coverage"),
                                      metric = c("person", "fair", "rater", "contrast_width", "contrast_half_width",
                                                 "person_available", "fair_available",
                                                 "person_r2", "scale_ratio"),
@@ -8,27 +8,37 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
                                      tolerance = NULL,
                                      palette = c("okabe_ito", "viridis", "monochrome"),
                                      base_size = 11,
-                                     interactive = FALSE, ...) {
+                                     interactive = FALSE, ..., language = c("en", "ja")) {
   if (!requireNamespace("ggplot2", quietly = TRUE))
     stop("Install 'ggplot2' to plot simulation results.", call. = FALSE)
   if (!is.null(y) || length(list(...))) stop("Unused plotting arguments.", call. = FALSE)
+  # Preserve abbreviations accepted before the coverage plot was added.
+  if (!missing(type) && length(type) == 1L && type %in% c("c", "co")) type <- "contrasts"
   type <- match.arg(type)
+  language <- match.arg(language)
+  if (language == "ja" && type != "coverage")
+    stop("Japanese labels are available for `type = 'coverage'`.", call. = FALSE)
   palette <- match.arg(palette)
   if (!type %in% c("precision", "availability") &&
       (!missing(metric) || !missing(x_axis) || !is.null(target))) {
-    stop("`metric`, `x_axis`, `target` and `contrast` apply only to precision/availability plots.",
+    stop("`metric`, `x_axis` and `target` apply only to precision/availability plots.",
          call. = FALSE)
   }
-  if (!type %in% c("precision", "availability", "contrasts") && !is.null(contrast)) {
-    stop("`metric`, `x_axis`, `target` and `contrast` apply only to precision/availability plots.",
+  if (!type %in% c("precision", "availability", "contrasts", "coverage") && !is.null(contrast)) {
+    stop("`contrast` requires a contrast plot or contrast interval metric.",
          call. = FALSE)
   }
   if (type != "contrasts" && !is.null(tolerance)) {
     stop("`tolerance` applies only to `type = 'contrasts'`.", call. = FALSE)
   }
-  if (type == "contrasts") {
-    p <- plot_three_zone_contrasts(x, contrast = contrast, tolerance = tolerance,
-                                   palette = palette, base_size = base_size)
+  if (type %in% c("contrasts", "coverage")) {
+    if (type == "contrasts" && is.null(tolerance)) tolerance <- 0.30
+    tb <- select_plot_contrast(x, contrast, tolerance)
+    p <- if (type == "coverage") {
+      plot_contrast_coverage(tb, language, palette, base_size)
+    } else {
+      plot_three_zone_contrasts(x, tb, tolerance, palette, base_size)
+    }
     if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
     return(p)
   }
@@ -113,19 +123,21 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
   p
 }
 
-plot_three_zone_contrasts <- function(x, contrast = NULL, tolerance = NULL,
-                                      palette = "okabe_ito", base_size = 11) {
-  tol_use <- if (is.null(tolerance)) 0.30 else tolerance
-  tb <- summary(x, type = "contrasts", tolerance = tol_use)
+select_plot_contrast <- function(x, contrast, tolerance = NULL) {
+  tb <- summary(x, type = "contrasts", tolerance = tolerance)
   ids <- unique(tb$Contrast)
   if (is.null(contrast)) {
-    if (length(ids) != 1L) stop("Choose one `contrast` name for `type = 'contrasts'`.", call. = FALSE)
+    if (length(ids) != 1L) stop("Choose one `contrast` for this plot.", call. = FALSE)
     contrast <- ids
   }
   if (!is.character(contrast) || length(contrast) != 1L || !contrast %in% ids) {
     stop("Unknown `contrast`.", call. = FALSE)
   }
-  tb <- tb[tb$Contrast == contrast, , drop = FALSE]
+  tb[tb$Contrast == contrast, , drop = FALSE]
+}
+
+plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
+  contrast <- tb$Contrast[1L]
   ci_rows <- contrast_rows_with_basis(x)
   ov <- x$comparison$overview
   has_est <- !is.null(ov) && "Estimator" %in% names(ov) && length(unique(ov$Estimator)) > 1L
@@ -157,7 +169,8 @@ plot_three_zone_contrasts <- function(x, contrast = NULL, tolerance = NULL,
   tb <- cbind(tb, do.call(rbind, est_stats))
 
   p1_lbl <- sprintf("Three-zone decision rate (%% of planned runs, +/-%.2f)", tol_use)
-  p2_lbl <- sprintf("Mean contrast & 95%% CI vs +/-%.2f logits", tol_use)
+  level <- format(100 * tb$Level[1L], trim = TRUE)
+  p2_lbl <- sprintf("Mean contrast & %s%% CI vs +/-%.2f logits", level, tol_use)
   zone_lvls <- c("Positive (> +tol)", "Equivalent (within +/-tol)", "Hold / inconclusive", "Negative (< -tol)")
   zone_cols <- if (palette == "monochrome") {
     stats::setNames(c("#1f2937", "#9ca3af", "#e5e7eb", "#4b5563"), zone_lvls)
@@ -241,7 +254,7 @@ plot_three_zone_contrasts <- function(x, contrast = NULL, tolerance = NULL,
   notes <- c(
     sprintf("Contrast: %s; three-zone practical equivalence tolerance: +/-%.3f logits.", contrast, tol_use),
     "Decision rates use all planned replications in the denominator (unattempted or non-provided intervals count as Hold).",
-    "Lower panel displays mean contrast estimate and mean 95% Wald CI bounds among provided replications; dashed lines mark +/-tolerance and dotted line marks generating truth (when constant)."
+    sprintf("Lower panel displays the mean contrast estimate and mean %s%% Wald CI bounds among provided replications. Dashed lines mark +/-tolerance and the dotted line marks the generating truth (when constant).", level)
   )
   attr(p, "mfrmplanr_summary") <- tb
   attr(p, "mfrmplanr_notes") <- notes

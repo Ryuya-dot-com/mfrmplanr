@@ -2,7 +2,8 @@ compare_rating_designs <- function(designs, budget = NULL,
                                    max_essays_per_rater = NULL,
                                    allow_varying_people = FALSE,
                                    network = TRUE,
-                                   rater_panels = NULL) {
+                                   rater_panels = NULL, person_anchors = NULL,
+                                   rater_contrasts = NULL) {
   if (!is.list(designs) || is.data.frame(designs) || !length(designs) ||
       is.null(names(designs)) || anyNA(names(designs)) ||
       any(!nzchar(trimws(names(designs)))) || anyDuplicated(names(designs))) {
@@ -91,6 +92,21 @@ compare_rating_designs <- function(designs, budget = NULL,
                    n_context = n_context,
                    network = network,
                    rater_panels = rater_panels)
+  person_anchors <- validate_person_anchors(person_anchors, unique(unlist(lapply(designs, `[[`, "Person"), use.names = FALSE)))
+  rater_contrasts <- validate_rater_contrasts(rater_contrasts, designs)
+  if (length(person_anchors) && !is.null(rater_panels)) {
+    all_raters <- sort(unique(unlist(lapply(designs, `[[`, "Rater"), use.names = FALSE)))
+    panel_targets <- benchmark_panel_contrasts(rater_panels, all_raters)
+    if (is.null(rater_contrasts) && all(vapply(designs, function(d) setequal(d$Rater, all_raters), logical(1))))
+      rater_contrasts <- panel_targets
+  }
+  if (!is.null(person_anchors) || !is.null(rater_contrasts)) {
+    for (id in names(designs)) {
+      d <- designs[[id]]
+      targets <- rater_contrasts %||% benchmark_panel_contrasts(rater_panels, unique(d$Rater))
+      audits[[id]]$benchmarks <- benchmark_design_audit(d, audits[[id]], person_anchors, targets, rater_panels)
+    }
+  }
   overview <- do.call(rbind, lapply(names(audits), function(name) {
     info <- audits[[name]]
     workload <- info$raters$Essays
@@ -112,12 +128,16 @@ compare_rating_designs <- function(designs, budget = NULL,
       stringsAsFactors = FALSE
     )
   }))
+  if (!is.null(person_anchors)) {
+    overview$BenchmarkScripts <- vapply(audits, function(a) sum(a$benchmarks$components$BenchmarkScripts), integer(1))
+    overview$ComponentsWithBenchmarks <- vapply(audits, function(a) sum(a$benchmarks$components$BenchmarkScripts > 0), integer(1))
+  }
   structure(list(overview = overview, designs = designs, audits = audits,
                  facets = c("Rater", context_facets),
                  context_facets = context_facets,
                  allow_varying_people = allow_varying_people,
                  budget = budget, max_essays_per_rater = max_essays_per_rater,
-                 rater_panels = rater_panels),
+                 rater_panels = rater_panels, person_anchors = person_anchors, rater_contrasts = rater_contrasts),
             class = "mfrmplanr_designs")
 }
 

@@ -370,6 +370,7 @@ simulation_specification <- function(settings, designs) {
       criterion_difficulty = ordered_effects(settings$criterion_difficulty),
       facet_effects = ctx_eff,
       step_facet = settings$step_facet,
+      person_anchors = ordered_effects(settings$person_anchors),
       ability = list(distribution = "normal", mean = settings$ability_mean, sd = settings$ability_sd),
       rating_min = settings$rating_min,
       panel = if (!is.null(settings$rater_panel) && settings$rater_panel == "random") "random" else if (is.null(settings$rater_anchors)) "fixed" else "anchored",
@@ -388,12 +389,13 @@ simulation_specification <- function(settings, designs) {
       halo_remedy = settings$halo_remedy %||% "none",
       testlet_facets = settings$testlet_facets,
       allow_partial = settings$allow_partial,
+      person_anchors = ordered_effects(settings$person_anchors),
       anchors = settings$rater_anchors
     ),
     evaluation = list(
-      person_truth = "generating_ability_minus_facet_and_step_means",
+      person_truth = if (length(settings$person_anchors)) "free_persons_on_realized_calibration_origin" else "generating_ability_minus_facet_and_step_means",
       residual_pca = if (is.null(settings$residual_pca)) "none" else settings$residual_pca,
-      rater_truth = if (identical(settings$step_facet, "Rater")) "severity_plus_mean_rater_step_on_fitted_origin" else if (is.null(settings$rater_anchors)) "severity_centered_within_candidate_panel" else "free_raters_on_anchored_origin",
+      rater_truth = if (length(settings$person_anchors)) "severity_on_realized_benchmark_or_facet_origin" else if (identical(settings$step_facet, "Rater")) "severity_plus_mean_rater_step_on_fitted_origin" else if (is.null(settings$rater_anchors)) "severity_centered_within_candidate_panel" else "free_raters_on_anchored_origin",
       fair_truth = "expected_rating_under_common_reference_plan",
       reference_plan = reference,
       gate = "engine_readiness_and_full_step_support",

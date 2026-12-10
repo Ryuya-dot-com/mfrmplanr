@@ -171,6 +171,27 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   consecutive integers.}
 }
 \details{
+When a comparison supplies \code{person_anchors}, the default estimator is
+ordinary JML. Fixed-ability simulation requires \pkg{mfrmr} version 0.4.1.9000
+or later. Both RSM and PCM generate scores at the supplied logits and fit the
+observed scripts at those same values, including in representative refits.
+Person recovery, cut-score decisions and precision denominators count only
+free persons. \code{keep_scores = TRUE} labels known inputs with
+\code{FixedAbility}. Contrast summaries retain every planned replicate,
+including unidentified contrasts and contrasts without finite maximum
+likelihood estimates. If only one of two disjoint panels receives benchmarks,
+their mean severity difference can remain unidentified. Even if both panels
+receive a benchmark, all-maximum or all-minimum ratings on the sole benchmark
+supporting one panel can prevent a finite contrast estimate. When no interval
+is returned, its width and conditional coverage are undefined. Count that
+replication in the denominator for provision and for provision with coverage.
+Interval coverage conditions on the supplied calibration.
+When both person and rater values are supplied, their origins must agree
+after centering the other facets and steps. If losing levels breaks this
+condition, the replicate records \code{incompatible_observed_anchor_origins}.
+Analytical screening and its \code{screen_top_k} shortcut assume free
+abilities. Use the assignment audit and direct simulation with fixed scripts.
+
   The default fixed MML distribution is deliberately retained for reproducibility.
   It need not match the generating distribution: the generating mean on the
   fitted scale is \code{ability_mean - TruthLocationShift}. Nonzero facet or

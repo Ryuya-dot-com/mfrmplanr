@@ -75,7 +75,11 @@ simulate_drift_design(n_waves = 4L,
   \item{method}{Calibration estimator (\code{"MML"} or \code{"JML"}).}
   \item{slope_prior_sd}{Optional log-normal prior SD stabilizing GMFRM slopes.}
   \item{n_waves, examinees_per_wave, n_raters, raters_per_examinee, daily_anchors, n_criteria}{Wave and daily benchmark structure for session drift planning.}
-  \item{drift_mode, drift_sd, drift_rho, drifting_raters, drift_threshold}{Generating and flagging settings for temporal rater drift.}
+  \item{drift_mode, drift_sd, drift_rho}{Generating settings for temporal rater drift.}
+  \item{drifting_raters}{Number of raters assigned the generating drift process,
+  from zero (a stable panel) to \code{n_raters}.}
+  \item{drift_threshold}{Nonnegative minimum absolute change from day one in
+  logits. A positive change in magnitude at the threshold qualifies.}
   \item{nsim, seed}{Number of simulated replications and integer seed.}
   \item{maxit}{Maximum outer EM iterations for each dynamic drift fit (5 to 300,
   default 60). Fits can stop earlier when they converge.}
@@ -92,6 +96,8 @@ returns a named list of threshold vectors; \code{simulate_rater_effects()} retur
 \code{"mfrmplanr_rater_effects"} object; \code{simulate_drift_design()} returns an
 \code{"mfrmplanr_drift_simulation"} object. Its \code{summary} gives the planned
 replication count and counts of finite static and drift trajectory estimates.
+\code{DriftDetectionEvaluated} and \code{StableFalseFlagEvaluated} count the rosters
+contributing to detection and false-flag rates. A zero denominator yields \code{NA}.
 Each row records \code{DriftMaxIterations} and \code{DriftEBMethod} so exported
 tables retain the fit settings. These are also stored as \code{settings$maxit}
 and \code{settings$eb_method}.
@@ -144,7 +150,7 @@ The planner uses the common-variance model. Recovery of small changes
 depends on the roster. With ten raters and two ratings per examinee, both
 solvers returned all 400 fits, yet no true drift was flagged on the 366
 rosters with at least one true change of 0.30 logits or more.
-See \link{drift_solver_guide_ja} for the Japanese decision guide and worked example.
+See \link{drift_solver_guide} for the decision guide, boundary cases and worked example.
 }
 \examples{
 make_rater_slopes(paste0("r", 1:4), slope_sd = 0.25)

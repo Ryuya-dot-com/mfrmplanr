@@ -126,6 +126,21 @@ estimator. Historical \code{Provided}, coverage and width summaries describe
 what the engine returned. \code{JMLVerifiedProvided} counts provided intervals
 for target-specific JML only. It is missing when this check was unavailable.
 Contrast precision summaries also report the basis.
+If a provided interval has an unknown coverage outcome, the covered count
+and both coverage rates for that design and contrast are missing.
+
+\code{AboveTruth} and \code{BelowTruth} count provided intervals lying
+entirely above or below the generating contrast. Equality at an endpoint
+counts as coverage. Both counts are zero when no intervals were provided
+and missing when a provided interval lacks an endpoint, truth or coverage outcome.
+\code{DiagnosticReplicates} counts provided intervals with finite estimates,
+truths and nonnegative finite SEs. On this common subset, \code{DiagnosticBias}
+is mean estimate minus replication-specific truth, \code{ErrorSD} is the sample
+SD of those errors, and \code{RMSSE} is the square root of the mean squared SE.
+\code{SEToErrorSD} divides RMSSE by ErrorSD. Values below one indicate that
+the reported SEs understate the observed spread of the errors in that subset.
+The ratio is missing for fewer than two usable runs or zero error spread.
+These Monte Carlo diagnostics require a known generating contrast.
 }
 \section{How often does a rater cross a fit limit?}{
 With \code{keep_diagnostics = TRUE}, \code{type = "fit_screen"} evaluates

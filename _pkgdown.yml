@@ -40,7 +40,7 @@ reference:
     contents:
       - simulate_rating_designs
       - simulate_rater_effects
-      - drift_solver_guide_ja
+      - drift_solver_guide
       - project_incomplete_dstudy
       - simulate_meta_design
       - summary.mfrmplanr_simulation

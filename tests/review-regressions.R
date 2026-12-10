@@ -73,6 +73,24 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
             identical(longer$settings$maxit, 300L), longer$summary$DriftMaxIterations == 300L,
             identical(direct$settings$eb_method, "full_laplace"),
             direct$summary$DriftEBMethod == "full_laplace")
+  drift_boundary <- function(n, threshold) {
+    simulate_drift_design(n_waves=4L, examinees_per_wave=12L, n_raters=4L,
+      daily_anchors=2L, drift_mode="linear", drift_sd=.15, drifting_raters=n,
+      drift_threshold=threshold, eb_method="full_laplace", nsim=1L, seed=2208001L)$summary
+  }
+  stable <- drift_boundary(0L, 0)
+  at_cut <- drift_boundary(4L, .30)
+  below_cut <- drift_boundary(4L, .30000001)
+  stopifnot(is.na(stable$DriftDetectionRate), stable$DriftDetectionEvaluated==0L,
+            stable$StableFalseFlagEvaluated==1L, is.finite(stable$StableRaterFalseFlagRate),
+            at_cut$DriftDetectionEvaluated==1L, is.finite(at_cut$DriftDetectionRate),
+            at_cut$StableFalseFlagEvaluated==0L, is.na(at_cut$StableRaterFalseFlagRate),
+            below_cut$DriftDetectionEvaluated==0L, below_cut$StableFalseFlagEvaluated==1L)
+  for (arg in list(list(daily_anchors=numeric(0)), list(daily_anchors=-.1), list(daily_anchors=1.5),
+                   list(drifting_raters=-1), list(drifting_raters=7), list(n_cat=1L),
+                   list(drift_threshold=-.01), list(drift_sd=NA_real_))) {
+    stopifnot(inherits(try(do.call(simulate_drift_design,arg),silent=TRUE),"try-error"))
+  }
   for (invalid in list(4L, 301L, 5.5, NA_integer_, c(60L, 90L))) {
     stopifnot(inherits(try(simulate_drift_design(maxit = invalid), silent = TRUE), "try-error"))
   }

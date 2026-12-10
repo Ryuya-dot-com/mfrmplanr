@@ -126,6 +126,8 @@ screen_candidate_designs <- function(comparison,
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
+  if (length(comparison$person_anchors))
+    stop("Analytical screening assumes free person abilities. Use simulate_rating_designs() for a benchmark plan.", call. = FALSE)
   if (!is.null(params)) {
     if (!is.list(params)) stop("`params` must be a list from make_planning_parameters().", call. = FALSE)
     if (is.null(thresholds)) thresholds <- params$thresholds

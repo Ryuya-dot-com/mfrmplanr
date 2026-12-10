@@ -10,15 +10,8 @@ plot_planning_performance <- function(x, type, metric, x_axis, target, contrast,
   s <- x$summary
 
   if (metric %in% c("contrast_width", "contrast_half_width")) {
-    ci <- summary(x, type = "contrasts")
-    ids <- unique(ci$Contrast)
-    if (is.null(contrast)) {
-      if (length(ids) != 1L) stop("Choose one `contrast` for this plot.", call. = FALSE)
-      contrast <- ids
-    }
-    if (!is.character(contrast) || length(contrast) != 1L || !contrast %in% ids)
-      stop("Unknown `contrast`.", call. = FALSE)
-    ci <- ci[ci$Contrast == contrast, ]
+    ci <- select_plot_contrast(x, contrast)
+    contrast <- ci$Contrast[1L]
     d <- data.frame(
       Design = ci$Design, Value = ci$MeanWidth, MCSE = ci$WidthMCSE,
       PlannedReplicates = ci$Planned, EvaluatedReplicates = ci$Provided,

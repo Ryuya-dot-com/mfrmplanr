@@ -43,7 +43,7 @@ audit_scoring_progress(planned_design,
                        observed_data,
                        score_col = "Score",
                        rater_panels = NULL,
-                       contrast_weights = NULL)
+                       contrast_weights = NULL, person_anchors = NULL)
 
 suggest_bridge_assignments(planned_design,
                            observed_data = NULL,
@@ -51,7 +51,7 @@ suggest_bridge_assignments(planned_design,
                            score_col = "Score",
                            rater_capacity = NULL,
                            criterion = c("A_optimal", "contrast_optimal", "fiedler"),
-                           contrast_weights = NULL)
+                           contrast_weights = NULL, person_anchors = NULL)
 
 \method{print}{mfrmplanr_multi_panel}(x, ...)
 
@@ -64,6 +64,8 @@ suggest_bridge_assignments(planned_design,
   \item{criteria, extra_facets}{Optional criterion character vector and named list of additional facets.}
   \item{allowed_raters}{Optional logical \code{n_examinees x n_raters} matrix of permitted pairs.}
   \item{criterion}{Optimality criterion for Laplacian design search or greedy bridge selection.}
+  \item{person_anchors}{Known script abilities, named by planned Person ID.
+  A single candidate comparison supplies its stored values by default.}
   \item{contrast_weights}{Optional named zero-sum rater weight vector or list of vectors.}
   \item{max_swaps}{Number of 2-edge swap iterations (default \code{1500L}).}
   \item{seed}{Optional integer random seed.}
@@ -87,6 +89,21 @@ metadata in \code{attr(, "optimization")}. \code{create_multi_panel_design()} re
 \code{"mfrmplanr_multi_panel"} object. \code{audit_scoring_progress()} returns an
 \code{"mfrmplanr_progress_audit"} object. Completed assignments count planned examinee-rater pairs with an observed rating. Additional pairs among the planned examinees and raters count toward connectivity and are reported separately. \code{suggest_bridge_assignments()} returns
 a list with \code{recommendations}, \code{augmented_design}, \code{before}, and \code{after}.
+}
+\details{
+With fixed scripts, the progress audit profiles out only free person effects
+when computing relative contrast standard errors. Each distinct script--rater
+pair has unit information. A rating of a fixed script contributes directly
+to the rater diagonal. Additional assignments may use an as-yet unscored
+benchmark. Contrast optimization first reduces projection of the target onto
+unidentified directions, then minimizes the largest target variance.
+A-optimality first reduces the dimension of unidentified rater locations,
+then minimizes their mean model variance. Fiedler optimization continues to
+use shared-script connectivity. The returned \code{benchmark_variance}
+reports the unit-information variance (maximum for multiple targets, mean
+rater variance in the absence of targets) when estimable. The connectedness,
+Fiedler and mean-rater-variance fields describe the shared-script graph.
+These design measures have no ordinal score or threshold information.
 }
 \examples{
 opt <- optimize_rating_design(24L, 6L, raters_per_examinee = 2L,

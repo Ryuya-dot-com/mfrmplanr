@@ -1,6 +1,6 @@
 Package: mfrmplanr
 Title: Rating Assignment and Sample-Size Planning for Many-Facet Measurement
-Version: 0.3.0
+Version: 0.3.0.9003
 Authors@R:
     person("Ryuya", "Komuro", , "ryuya.komuro.c4@tohoku.ac.jp",
            role = c("aut", "cre", "cph"))

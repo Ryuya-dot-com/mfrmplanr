@@ -325,7 +325,7 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
       rater_sd = st$rater_sd,
       legacy_cell_loss = !isTRUE(simulation$randomization$independent_cell_loss),
       candidate_rows = if (isTRUE(simulation$randomization$candidate_workload)) list(idx) else NULL,
-      context_severity = ctx_only_sev
+      context_severity = ctx_only_sev, person_anchors = st$person_anchors
     )
     obs <- if (isTRUE(simulation$randomization$candidate_workload) && !is.null(gen$candidate_observed)) {
       gen$candidate_observed[[1L]]
@@ -348,6 +348,7 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
     ab <- matrix(stats::rnorm(as.double(length(people)) * nsim_tot,
                               mean = rep(ab_mean_use, length.out = length(people)), sd = st$ability_sd),
                  nrow = length(people))
+    if (length(st$person_anchors)) ab[match(names(st$person_anchors), people), ] <- st$person_anchors
     p_idx <- match(combined$Person, people)
     rep_pos <- match(replay_ids, st$replicate_ids)
     sc_cols <- matrix(0L, nrow(combined), last)
@@ -382,11 +383,7 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   dat <- d[keep, , drop = FALSE]
   dat$Score <- scores[keep, last]
   if (!nrow(dat)) stop("Selected replicate has zero observed ratings.", call. = FALSE)
-  anc_df <- if (!is.null(st$rater_anchors)) {
-    keep_a <- intersect(names(st$rater_anchors), unique(dat$Rater))
-    if (length(keep_a)) data.frame(Facet = "Rater", Level = keep_a,
-                                   Anchor = unname(st$rater_anchors[keep_a]), stringsAsFactors = FALSE) else NULL
-  } else NULL
+  anc_df <- planning_anchor_table(dat, st$person_anchors, st$rater_anchors)
 
   population <- mml_fit_population(pop_mode, st$mml_fixed_sd)
 

@@ -25,7 +25,8 @@ create_candidate_grid(n_examinees, n_raters, criteria = NULL,
                       max_essays_per_rater = NULL,
                       connected = NULL,
                       network = TRUE,
-                      rater_panels = NULL)
+                      rater_panels = NULL, person_anchors = NULL,
+                      rater_contrasts = NULL)
 }
 \arguments{
 \item{n_examinees, n_raters}{Positive whole numbers (scalar for
@@ -51,7 +52,7 @@ across panels at a fixed per-examinee rating budget (\code{"panel_share"}), or
 fully crossed (\code{"crossed"}).}
 \item{anchor_examinees}{Nonnegative whole number(s) of shared cross-panel
 examinees when \code{topology} is \code{"anchor"} or \code{"panel_share"}.}
-\item{network, rater_panels}{Passed to \code{compare_rating_designs()} by
+\item{network, rater_panels, person_anchors, rater_contrasts}{Passed to \code{compare_rating_designs()} by
 \code{create_candidate_grid()}.}
 }
 \value{
