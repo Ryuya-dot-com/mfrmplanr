@@ -33,7 +33,7 @@ stopifnot(all.equal(rec$after$benchmark_variance, 1/4 + 1/4), !rec$after$connect
 stopifnot(inherits(try(compare_rating_designs(list(two = two), person_anchors = c(other = 0)), silent = TRUE), "try-error"),
           inherits(try(screen_candidate_designs(p), silent = TRUE), "try-error"))
 
-if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") >= "0.4.1.9000") {
+if (mfrmplanr:::engine_supports_person_anchors()) {
   simulate <- function(p, ...) simulate_rating_designs(p, 0, c(A = 0, B = 0), keep_scores = TRUE, ...)
   stopifnot(inherits(try(simulate(p, nsim = 1, method = "MML"), silent = TRUE), "try-error"))
   # The one binary score per free person contains no conditional rater information.
@@ -96,4 +96,8 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
   stopifnot(all(mixed$replicates$TruthLocationShift == 0))
   args$rater_anchors <- c(A = 0)
   stopifnot(inherits(try(do.call(simulate_rating_designs, args), silent = TRUE), "try-error"))
+} else if (requireNamespace("mfrmr", quietly = TRUE)) {
+  err <- tryCatch(simulate_rating_designs(plans[[4]], thresholds = 0,
+    rater_severity = c(A = 0, B = 0), nsim = 1), error = identity)
+  stopifnot(inherits(err, "error"), grepl("0.4.0-fixed-abilities", conditionMessage(err), fixed = TRUE))
 }

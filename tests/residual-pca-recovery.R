@@ -94,7 +94,7 @@ if (requireNamespace("mfrmr", quietly = TRUE)) {
   a$method <- "MML"
   empty <- run(a)
   stopifnot(all(is.na(empty$contrast_intervals$Truth)))
-  if (utils::packageVersion("mfrmr") >= "0.4.1") {
+  if ("mfrm_contrasts" %in% getNamespaceExports("mfrmr")) {
     a$method <- c("JML", "MML")
     x <- run(a)
     j <- subset(x$contrast_intervals, Design == "separate [JML]")
@@ -107,7 +107,7 @@ if (requireNamespace("mfrmr", quietly = TRUE)) {
   res <- run(a)
   s <- summary(res, type = "contrasts")
   width <- summary(res, type = "precision", targets = 1, metric = "contrast_width")
-  expected <- if (utils::packageVersion("mfrmr") >= "0.4.1") "target_specific_JML" else "legacy_JML_covariance_only"
+  expected <- if ("mfrm_contrasts" %in% getNamespaceExports("mfrmr")) "target_specific_JML" else "legacy_JML_covariance_only"
   stopifnot(all(s$IntervalBasis == expected), all(width$IntervalBasis == expected))
   res$contrast_intervals$IntervalBasis <- NULL
   stopifnot(identical(summary(res, type = "contrasts"), s))

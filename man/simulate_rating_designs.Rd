@@ -172,8 +172,9 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
 }
 \details{
 When a comparison supplies \code{person_anchors}, the default estimator is
-ordinary JML. Fixed-ability simulation requires \pkg{mfrmr} version 0.4.1.9000
-or later. Both RSM and PCM generate scores at the supplied logits and fit the
+ordinary JML. Fixed-ability simulation requires a build of \pkg{mfrmr}
+with person anchors, including the \code{development/0.4.0-fixed-abilities}
+branch. The original 0.4.0 release has no person anchors. Both RSM and PCM generate scores at the supplied logits and fit the
 observed scripts at those same values, including in representative refits.
 Person recovery, cut-score decisions and precision denominators count only
 free persons. \code{keep_scores = TRUE} labels known inputs with
@@ -227,7 +228,7 @@ abilities. Use the assignment audit and direct simulation with fixed scripts.
 
   By default connected designs with complete rubrics are attempted.
   Use allow_partial for incomplete planned rubrics. Known rater anchors can
-  link disconnected designs. With mfrmr 0.4.1 or later, ordinary JML also
+  link disconnected designs. With an engine exporting \code{mfrm_contrasts()}, ordinary JML also
   attempts unlinked designs when a rater or criterion contrast is requested,
   to evaluate comparisons within connected components. Budget checks
   are available from \code{comparison} and do not stop a simulation. Fits
@@ -383,8 +384,8 @@ criterion-specific PCM ladders, the centered location includes the mean
 generating step for that criterion. Under subskill or halo scenarios, comparisons
 are against the generating structural contrast. Zero-sum weights remove the arbitrary panel location origin.
 The true contrast uses generating severities; positive a-minus-b indicates
-that rater a is more severe. Ordinary JML with mfrmr 0.4.1 or later uses
-\code{mfrm_contrasts()} for the requested facet and confidence level. Other
+that rater a is more severe. Ordinary JML uses \code{mfrm_contrasts()} for the requested facet and
+confidence level when the engine exports this function. Other
 fits use \code{vcov()} for that facet. Variance is
 \eqn{c^T V c}, including off-diagonal covariance, and limits use a normal
 quantile. These are marginal, unadjusted intervals, not simultaneous intervals
@@ -393,8 +394,8 @@ information; nominal confidence does not guarantee finite-sample coverage.
 
 \code{contrast_intervals} retains every design/replication/contrast, truth,
 estimate, SE, limits, level, attempted/provided status, coverage and reason.
-The planner requires full step support for each interval. With mfrmr 0.4.1
-or later, ordinary JML uses the engine's contrast-specific readiness.
+The planner requires full step support for each interval. With an engine exporting
+\code{mfrm_contrasts()}, ordinary JML uses the engine's contrast-specific readiness.
 \code{unidentified_contrast} indicates an undetermined contrast on the fitted
 scale. \code{no_finite_contrast_mle} indicates a likelihood boundary.
 \code{contrast_invariant_covariance_unverified} withholds an interval when
@@ -403,7 +404,7 @@ another parameter diverges and the covariance for this contrast is unverified.
 \code{SharedPersons} counts observed people common to the positive and
 negative sides. \code{JMLInformativeSharedPersons} counts the non-extreme
 people among them. These counts are NA when the audit is unavailable.
-Other estimators and mfrmr 0.4.0 use whole-fit readiness for intervals.
+Other estimators and engines without this function use whole-fit readiness for intervals.
 Failed or unattempted fits and missing or
 invalid covariance do not yield replacement intervals; Covered remains NA.
 Nonpositive contrast variance is rejected, not converted to a zero-width CI.

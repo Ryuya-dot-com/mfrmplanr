@@ -1,6 +1,6 @@
 library(mfrmplanr)
 
-if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") >= "0.4.1") {
+if (requireNamespace("mfrmr", quietly = TRUE) && "mfrm_contrasts" %in% getNamespaceExports("mfrmr")) {
   weights <- list(between = c(r1 = -.5, r2 = -.5, r3 = .5, r4 = .5),
                   within = c(r1 = 1, r2 = -1, r4 = 0))
   args <- list(thresholds = c(-1, 0, 1), criterion_difficulty = c(A = -.3, B = 0, C = .3),

@@ -66,8 +66,9 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   if (length(person_anchors)) {
     if (any(methods != "JML") || halo_remedy != "none")
       stop("Fixed script abilities require ordinary RSM/PCM JML on the original rating scale.", call. = FALSE)
-    if (!requireNamespace("mfrmr", quietly = TRUE) || utils::packageVersion("mfrmr") < "0.4.1.9000")
-      stop("Fixed script abilities require mfrmr >= 0.4.1.9000.", call. = FALSE)
+    if (!engine_supports_person_anchors())
+      stop("Fixed script abilities require an mfrmr build with person anchors. ",
+           "Install the development/0.4.0-fixed-abilities branch.", call. = FALSE)
   }
   if (se_type == "sandwich" && !all(methods == "MML")) {
     stop("`se_type = 'sandwich'` requires `method = 'MML'`; use `se_type = 'cluster_adjusted'` for CML or JML.",
@@ -386,7 +387,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   }, logical(1))
   incomp <- !allow_partial & overview$IncompleteAssignments != 0L
   jml_contrasts <- if (length(contrasts) && "JML" %in% methods &&
-      requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") >= "0.4.1")
+      requireNamespace("mfrmr", quietly = TRUE) && "mfrm_contrasts" %in% getNamespaceExports("mfrmr"))
     getExportedValue("mfrmr", "mfrm_contrasts")
   eligible <- !incomp & (!disconn | !is.null(jml_contrasts))
   excluded <- ifelse(disconn & incomp, "disconnected_and_incomplete_rubric",

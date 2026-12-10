@@ -1,3 +1,9 @@
+# mfrmplanr 0.3.0.9004
+
+* Fixed-script simulations and contrast-specific JML checks also work with the
+  mfrmr development branch based on release 0.4.0. The original 0.4.0 release
+  continues to support ordinary planning with whole-fit readiness.
+
 # mfrmplanr 0.3.0.9003
 
 * Contrast summaries count intervals lying wholly above and below the

@@ -82,3 +82,10 @@ benchmark_rater_offset <- function(rows, context_effects, step_facet, step_means
     mean(step_means[unique(rows[[step_facet]])])
   context + step
 }
+
+engine_supports_person_anchors <- function() {
+  if (!requireNamespace("mfrmr", quietly = TRUE)) return(FALSE)
+  # The first fixed-ability build predates the public sensitivity function.
+  "mfrm_anchor_sensitivity" %in% getNamespaceExports("mfrmr") ||
+    utils::packageVersion("mfrmr") == "0.4.1.9000"
+}

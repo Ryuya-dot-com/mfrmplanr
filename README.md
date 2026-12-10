@@ -43,8 +43,14 @@ Here a finite contrast requires each rater to award both scores on their two
 benchmarks. Its probability is 1/4 under the specified generating model.
 The audit can establish a structural link before scoring. The simulation
 estimates interval availability and coverage over repeated scoring. The R
-simulation uses ordinary JML in `mfrmr >= 0.4.1.9000` and treats the supplied
-abilities as known. Use unique script IDs if each response has its own logit.
+simulation uses ordinary JML and treats the supplied abilities as known.
+Use unique script IDs if each response has its own logit. Install these
+development branches for fixed-script planning on the 0.4.0 engine:
+
+```r
+remotes::install_github("Ryuya-dot-com/mfrmr@development/0.4.0-fixed-abilities", upgrade = "never")
+remotes::install_github("Ryuya-dot-com/mfrmplanr@development/benchmark-planning", upgrade = "never")
+```
 
 ### Quick Start in 3 Steps
 
@@ -723,7 +729,7 @@ on either side of their generating contrast. On the same diagnostic subset,
 the root mean squared reported SE with the empirical SD of those errors.
 `DiagnosticReplicates` gives the number contributing to this comparison.
 
-With mfrmr 0.4.1 or later, ordinary JML checks each requested contrast on the
+With an mfrmr engine exporting `mfrm_contrasts()`, ordinary JML checks each requested contrast on the
 ratings retained in that replication. The following example compares the mean
 severity of two panels and a difference within the first panel. The table counts
 each outcome over all planned replications.
@@ -746,8 +752,9 @@ panels, the observed scores can yield no finite estimate of the difference.
 `SharedPersons` counts people scored by at least one level on each side.
 `JMLInformativeSharedPersons` counts those with non-extreme total scores.
 One person may contribute several performances. The planner still requires
-all declared step categories for interval evaluation. Simulations using
-mfrmr 0.4.0 use the original whole-fit readiness and connectivity checks.
+all declared step categories for interval evaluation. The tagged mfrmr 0.4.0
+release uses whole-fit readiness and connectivity checks. Its fixed-abilities
+development branch evaluates each requested JML contrast separately.
 
 For fixed-budget two-panel designs that reallocate `k` double- or multi-marked
 examinees across panels without adding total workload, pass
