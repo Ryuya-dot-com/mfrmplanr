@@ -40,6 +40,7 @@ reference:
     desc: Simulate ordinal ratings under RSM or PCM via mfrmr (>= 0.4.0) and evaluate precision, scale ratios, cut-score decisions, and rater contrasts.
     contents:
       - simulate_rating_designs
+      - evaluate_rating_choices
       - simulate_rater_effects
       - drift_solver_guide
       - project_incomplete_dstudy

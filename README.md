@@ -84,6 +84,28 @@ Compare `ComponentsWithBenchmarks` with `Components` to see which plans
 rely on an external scale. Check the named contrast in the benchmark
 audit before comparing panels.
 
+### How well did a pilot select an allocation?
+
+In a simulation, record choices before evaluating each feasible plan
+under the generating model. Use a separate comparison for each budget.
+Here a pilot can select two criteria for 50 people, four for 25, or
+skip extra rating. The third pilot could not support a decision.
+
+```r
+library(mfrmplanr)
+decisions <- cbind(pilot = c("two", "skip", NA), fixed = rep("four", 3))
+truth <- cbind(two = c(.03, -.02, .02), four = c(.01, -.01, .03), skip = 0)
+rownames(decisions) <- rownames(truth) <- paste0("trial", 1:3)
+evaluation <- evaluate_rating_choices(decisions, truth, loss_threshold = .001)
+evaluation$summary
+evaluation$paired
+```
+
+Enter error reductions as probabilities across the whole group. A loss
+of .001 means one more expected error per 1,000 people than the best
+feasible choice. Paired comparisons use trials where both rules decided.
+See `?evaluate_rating_choices` for denominators and uncertainty.
+
 ### Which additional rater reduces classification errors more?
 
 This development example requires an mfrmr build with `additional_plan`,

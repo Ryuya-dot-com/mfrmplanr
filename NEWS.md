@@ -1,3 +1,11 @@
+# mfrmplanr 0.3.0.9009
+
+* `evaluate_rating_choices()` measures how many errors a selection rule
+  could have avoided in simulated trials. It reports losses on a common
+  set of feasible plans, paired differences and Monte Carlo errors.
+  Deliberately skipping extra ratings and withholding a decision are
+  counted separately when a zero-gain option is supplied.
+
 # mfrmplanr 0.3.0.9008
 
 * Budget summaries with `person_anchors` split additional ratings between
