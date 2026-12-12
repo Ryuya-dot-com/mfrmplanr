@@ -43,7 +43,8 @@ rating_budget <- function(object, reference, rater_capacity, allowed_raters,
       stop("Design '", name, "' must keep the same people and all reference ratings.", call. = FALSE)
     info <- object$overview[object$overview$Design == name, ]
     reads <- unique(d[reading])
-    shared <- nrow(unique(reads[duplicated(reads[script]), script, drop = FALSE]))
+    shared_scripts <- unique(reads[duplicated(reads[script]), script, drop = FALSE])
+    shared <- nrow(shared_scripts)
     loads <- table(reads$Rater)
     cap <- rater_capacity[names(loads)]
     exceeded <- if (is.null(cap)) character() else names(loads)[!is.na(cap) & loads > cap]
@@ -65,13 +66,22 @@ rating_budget <- function(object, reference, rater_capacity, allowed_raters,
                  if (missing_cells) "missing required criteria",
                  if (shared < min_shared) "too few shared scripts",
                  if (require_connected && info$Components > 1L) "disconnected person-rater graph")
-    data.frame(Design = name, IsReference = name == reference, Feasible = !length(reasons),
+    row <- data.frame(Design = name, IsReference = name == reference, Feasible = !length(reasons),
                Reason = paste(reasons, collapse = " / "),
                TotalRatings = nrow(d), AddedRatings = nrow(d) - nrow(ref),
                TotalReadings = nrow(reads), AddedReadings = nrow(reads) - initial,
                MaxReadingsPerRater = max(loads), SharedScripts = shared, Components = info$Components,
                ForbiddenPairs = forbidden, MissingRequiredRatings = missing_cells,
                Persons = length(free), AdditionalPersons = length(intersect(d$Person[!old], free)))
+    if (length(object$person_anchors)) {
+      fixed <- d$Person %in% names(object$person_anchors)
+      row$BenchmarkRatings <- sum(fixed)
+      row$AddedBenchmarkRatings <- sum(fixed & !old)
+      row$AddedFreeRatings <- sum(!fixed & !old)
+      row$SharedBenchmarkScripts <- sum(shared_scripts$Person %in% names(object$person_anchors))
+      row$ComponentsWithBenchmarks <- info$ComponentsWithBenchmarks
+    }
+    row
   }))
 }
 

@@ -1,3 +1,9 @@
+# mfrmplanr 0.3.0.9008
+
+* Budget summaries with `person_anchors` split additional ratings between
+  fixed benchmarks and free persons. They also show how many shared scripts
+  are fixed and how many observed components have benchmarks.
+
 # mfrmplanr 0.3.0.9007
 
 * Use `summary(plans, type = "budget", reference = "initial")` to

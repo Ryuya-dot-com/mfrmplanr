@@ -113,6 +113,16 @@ compare_rating_designs(designs, budget = NULL,
   shared scripts, components, forbidden pairs, missing required cells
   and counts of free people and those receiving additional ratings.
 
+  With \code{person_anchors}, \code{BenchmarkRatings} counts all ratings
+  of fixed people or reference scripts. \code{AddedBenchmarkRatings} and
+  \code{AddedFreeRatings} partition the added cost. \code{SharedBenchmarkScripts}
+  counts the fixed subset of \code{SharedScripts} using the same
+  \code{script_facets}. \code{ComponentsWithBenchmarks} counts observed
+  person--rater components containing a fixed person. Separate components
+  can each have benchmarks on a common scale. This leaves the observed
+  connectivity requirement unchanged. Inspect the benchmark contrast
+  audit for the specific comparison of interest.
+
   A budget audit with a pilot fit adds expected corrections and new
   errors, overall and directional reductions, and
   \code{FewerErrorsPer100Ratings}, equal to 100 times the net number of

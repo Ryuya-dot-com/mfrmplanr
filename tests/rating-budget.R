@@ -14,6 +14,11 @@ tab <- budget(rater_capacity = c(R04 = 2), required_criteria = c("Content", "Acc
               allowed_raters = allowed, min_shared = 2L, require_connected = TRUE)
 stopifnot(identical(tab$Design, names(designs)), identical(which(tab$Feasible), 3L),
           identical(tab$AddedRatings, c(4L, 0L, 4L, 2L, 0L)),
+          identical(tab$AddedBenchmarkRatings, c(1L, 0L, 2L, 2L, 0L)),
+          all(tab$AddedBenchmarkRatings + tab$AddedFreeRatings == tab$AddedRatings),
+          all(tab$BenchmarkRatings == 2L + tab$AddedBenchmarkRatings),
+          all(tab$SharedBenchmarkScripts == c(1, 0, 1, 1, 0)),
+          all(tab$ComponentsWithBenchmarks == 1),
           identical(tab$TotalRatings, c(12L, 8L, 12L, 10L, 8L)),
           identical(tab$AddedReadings, c(4L, 0L, 2L, 1L, 0L)),
           all(tab$TotalReadings == tab$AddedReadings + 4L),
@@ -48,6 +53,13 @@ stopifnot(all(w$TotalReadings == c(3, 4)), w$AddedReadings[2] == 1,
           all(w$SharedScripts == c(0, 1)), all(w$Components == c(2, 1)),
           grepl("disconnected", w$Reason[1]), !grepl("disconnected", w$Reason[2]),
           all(grepl("capacity", w$Reason)), all(budget(tasks)$Feasible))
+stopifnot(is.null(w$BenchmarkRatings))
+fixed_tasks <- compare_rating_designs(list(initial = d, expand = s), network = FALSE,
+                                      person_anchors = c("1" = 0, "2" = .5))
+v <- budget(fixed_tasks, script_facets = "Task", require_connected = TRUE)
+stopifnot(all(v$ComponentsWithBenchmarks == c(2, 1)), identical(v$Feasible, c(FALSE, TRUE)),
+          all(v$SharedBenchmarkScripts == c(0, 1)), all(v$AddedFreeRatings == 0),
+          all(v$BenchmarkRatings == v$TotalRatings), all(v$Persons == 0))
 
 if (requireNamespace("mfrmr", quietly = TRUE) &&
     "classification_table" %in% getNamespaceExports("mfrmr") &&

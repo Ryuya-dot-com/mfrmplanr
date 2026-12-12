@@ -77,6 +77,13 @@ pass `fit`, `theta` and `theta_weights` to the budget summary. Read the
 predicted gains alongside `Feasible`. A higher net reduction may come
 with more errors in one direction.
 
+When `person_anchors` identifies fixed reference work, compare
+`AddedBenchmarkRatings` with `AddedFreeRatings`. Both use staff time.
+`SharedBenchmarkScripts` counts fixed scripts read by multiple raters.
+Compare `ComponentsWithBenchmarks` with `Components` to see which plans
+rely on an external scale. Check the named contrast in the benchmark
+audit before comparing panels.
+
 ### Which additional rater reduces classification errors more?
 
 This development example requires an mfrmr build with `additional_plan`,
