@@ -1,3 +1,13 @@
+# mfrmplanr 0.3.0.9006
+
+* Use `pair = c("A", "B")` in an additional-rating summary to compare
+  error reductions at equal added rating counts. The difference is A
+  minus B. With a compatible mfrmr build, `calibration_reps` and
+  `calibration_seed` replay common pilot refits for each assignment.
+  Results include per-plan and paired counts, standard errors, exploratory
+  percentile limits and reasons for unavailable draws. Existing point
+  summaries keep their data-frame format.
+
 # mfrmplanr 0.3.0.9005
 
 * For additional ratings, `summary()` accepts `severity_shift` with a

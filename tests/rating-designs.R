@@ -163,4 +163,95 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
   } else {
     stopifnot(inherits(try(paired(shared_fraction = .5), silent = TRUE), "try-error"))
   }
+
+  extra <- transform(b, Rater = "R02")
+  other <- rbind(x, merge(data.frame(Person = 1:4), extra))
+  candidates <- compare_rating_designs(list(initial = x, A = other, B = full,
+    shuffled = full[nrow(full):1, ], partial = half), network = FALSE)
+  compare <- function(pair, reps = 0L, seed = NULL, object = candidates, pilot = fit)
+    summary(object, type = "additional", reference = "initial", fit = pilot, pair = pair,
+            theta = th, theta_weights = c(1, 2, 1), calibration_reps = reps, calibration_seed = seed)
+  ab <- c("A", "B")
+  point <- compare(ab)
+  stopifnot(identical(compare(NULL, object = plans), z), is.null(point$paired),
+            identical(point$plans$Design, ab),
+            abs(point$contrast$Difference + diff(point$plans$ErrorReduction)) < 1e-14,
+            compare(c("B", "B"))$contrast$Difference == 0,
+            inherits(try(summary(plans, pair = ab), silent = TRUE), "try-error"))
+  for (bad in list("A", c("A", "initial"), c("A", "partial"), c("B", NA), c("B", "unknown")))
+    stopifnot(inherits(try(compare(bad), silent = TRUE), "try-error"))
+  for (bad in list(-1L, NULL, TRUE, 1.5, Inf, NA_real_, 2^31, 1:2))
+    stopifnot(inherits(try(compare(ab, bad), silent = TRUE), "try-error"))
+  if (all(c("calibration_reps", "calibration_seed") %in% names(formals(mfrmr::classification_table)))) {
+    set.seed(232)
+    state <- .Random.seed
+    warned <- character()
+    res <- withCallingHandlers(compare(ab, 39L, 41L), warning = function(w) {
+      warned <<- c(warned, conditionMessage(w))
+      invokeRestart("muffleWarning")
+    })
+    stopifnot(identical(state, .Random.seed), length(warned) == 1L,
+              grepl("less than 95%", warned), identical(res$calibration_seed, 41L))
+    reversed <- suppressWarnings(compare(rev(ab), 39L, 41L))
+    tied <- suppressWarnings(compare(c("B", "shuffled"), 39L, 41L))
+    u <- res$contrast
+    v <- reversed$contrast
+    av <- res$replicates$A$ErrorReduction
+    bv <- res$replicates$B$ErrorReduction
+    stopifnot(identical(res$paired$Difference, av - bv), u$Usable == 39L,
+              u$Difference == -v$Difference, u$BootstrapSE == v$BootstrapSE,
+              abs(u$Lower95 + v$Upper95) < 1e-12, abs(u$Upper95 + v$Lower95) < 1e-12,
+              abs(u$BootstrapSE^2 - var(av) - var(bv) + 2 * cov(av, bv)) < 1e-12,
+              u$Positive == v$Negative, u$FractionNegative == mean(av < bv),
+              all(res$plans$FractionWorse == c(mean(av < 0), mean(bv < 0))),
+              tied$contrast$Zero == 39L, tied$contrast$BootstrapSE == 0,
+              tied$contrast$Lower95 == 0, tied$contrast$Upper95 == 0)
+    path <- tempfile()
+    saveRDS(res, path)
+    stopifnot(identical(readRDS(path), res))
+    unlink(path)
+
+    single <- compare_rating_designs(list(initial = x, B = full), network = FALSE)
+    one <- suppressWarnings(compare(NULL, 4L, object = single))
+    direct <- suppressWarnings(mfrmr::classification_table(fit, a, theta = th,
+      theta_weights = c(1, 2, 1), additional_plan = b, calibration_reps = 4L,
+      calibration_seed = one$calibration_seed)$additional$calibration)
+    stopifnot(is.null(one$contrast), is.na(one$plans$Lower95),
+              grepl("39 usable", one$plans$Reason),
+              abs(one$plans$BootstrapSE - direct$summary$BootstrapSE) < 1e-12,
+              max(abs(one$replicates$B$ErrorReduction - direct$replicates$ErrorReduction)) < 1e-12)
+
+    # Two different assignments, one unchanged person, one fixed benchmark.
+    mixed <- rbind(x, merge(data.frame(Person = 1), extra), merge(data.frame(Person = 2:3), b))
+    fixed <- compare_rating_designs(list(initial = x, A = mixed,
+      B = rbind(x, merge(data.frame(Person = 1:3), b))), person_anchors = c("3" = 0), network = FALSE)
+    m <- suppressWarnings(compare(ab, 4L, 41L, fixed))
+    stopifnot(all(m$plans$Persons == 3L), all(m$plans$TotalAdditionalRatings == 12L),
+              all(m$plans$AdditionalRatings == 8L), all(m$plans$AdditionalPersons == 2L),
+              abs(m$contrast$Difference - u$Difference / 3) < 1e-12,
+              max(abs(m$paired$Difference - (av - bv)[1:4] / 3)) < 1e-12)
+    jml <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score", method = "JML")
+    held <- suppressWarnings(compare(ab, 2L, 41L, pilot = jml))
+    stopifnot(is.finite(held$contrast$Difference), held$contrast$Attempted == 0L,
+              held$contrast$Usable == 0L, is.na(held$contrast$BootstrapSE),
+              grepl("MML", held$contrast$Reason))
+  } else {
+    stopifnot(inherits(try(compare(ab, 1L, 42L), silent = TRUE), "try-error"))
+  }
 }
+
+# Match by pilot ID even with missing, shuffled and failed refits.
+draws <- function(id, value) mfrmplanr:::calibration_draws(list(replicates =
+  data.frame(Replicate = id, Converged = is.finite(value), Ready = is.finite(value),
+             ErrorReduction = value, Reason = ifelse(is.finite(value), "", "failed"), Warning = "")), 5L)
+first <- draws(c(4, 1, 3, 5), c(.2, .1, NA, NA))
+second <- draws(c(3, 2, 5, 4), c(.1, .2, NA, .1))
+both <- mfrmplanr:::combine_calibrations(first, second, subtract = TRUE)
+common <- mfrmplanr:::calibration_summary(both)
+stopifnot(identical(both$Difference, c(NA, NA, NA, .1, NA)),
+          common$Requested == 5L, common$Attempted == 3L, common$Converged == 1L,
+          common$Usable == 1L, is.na(common$BootstrapSE), is.na(common$Lower95),
+          mfrmplanr:::calibration_summary(first)$Usable == 2L,
+          mfrmplanr:::calibration_summary(second)$Usable == 3L,
+          all(nzchar(both$Reason[-4L])),
+          inherits(try(draws(c(1, 1), c(0, 1)), silent = TRUE), "try-error"))

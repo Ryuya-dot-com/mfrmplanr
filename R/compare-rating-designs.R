@@ -268,11 +268,13 @@ compute_design_network_metrics <- function(cells, pairs, people, raters,
 summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additional"),
                                       reference = NULL, fit = NULL, cut_scores = 0,
                                       theta = NULL, theta_weights = NULL, shared_fraction = 0,
-                                      severity_shift = 0) {
+                                      severity_shift = 0, pair = NULL,
+                                      calibration_reps = 0L, calibration_seed = NULL) {
   type <- match.arg(type)
   if (type == "overview") {
     if (!missing(reference) || !missing(fit) || !missing(cut_scores) ||
-        !missing(theta) || !missing(theta_weights) || !missing(shared_fraction) || !missing(severity_shift))
+        !missing(theta) || !missing(theta_weights) || !missing(shared_fraction) || !missing(severity_shift) ||
+        !missing(pair) || !missing(calibration_reps) || !missing(calibration_seed))
       stop("Use type = 'additional' for an additional-rating comparison.", call. = FALSE)
     return(object$overview)
   }
@@ -308,11 +310,36 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
   ids <- setdiff(unique(ref$Person), names(object$person_anchors))
   if (!length(ids)) stop("No free persons in the reference design.", call. = FALSE)
   others <- setdiff(names(designs), reference)
-  out <- do.call(rbind, lapply(others, function(name) {
+  if (!is.null(pair)) {
+    if (!is.character(pair) || !is.null(dim(pair)) || length(pair) != 2L || !all(pair %in% others))
+      stop("Supply two expanded design names in `pair`, first minus second.", call. = FALSE)
+    others <- unique(pair)
+    if (nrow(designs[[pair[1L]]]) != nrow(designs[[pair[2L]]]))
+      stop("The pair must have equal numbers of additional ratings, including benchmarks.", call. = FALSE)
+  }
+  valid_count <- function(x) whole_number(x) && is.null(dim(x)) && x >= 0 && x <= .Machine$integer.max
+  if (!valid_count(calibration_reps)) stop("`calibration_reps` must be a nonnegative integer.", call. = FALSE)
+  if (!is.null(calibration_seed) && !valid_count(calibration_seed))
+    stop("`calibration_seed` must be a nonnegative integer.", call. = FALSE)
+  reps <- as.integer(calibration_reps)
+  if (reps) {
+    if (!all(c("calibration_reps", "calibration_seed") %in% names(formals(mfrmr::classification_table))))
+      stop("Install mfrmr with calibration_reps and calibration_seed support.", call. = FALSE)
+    check_normal_rng(RNGkind())
+    # Replay one sequence of pilot data and refits for every assignment.
+    args$calibration_reps <- reps
+    args$calibration_seed <- as.integer(calibration_seed %||% sample.int(.Machine$integer.max, 1L))
+  }
+  detailed <- !is.null(pair) || reps > 0L
+  evaluated <- lapply(others, function(name) {
     d <- designs[[name]]
+    if (detailed) {
+      keys <- unname(as.list(d[c(object$facets, "Person")]))
+      d <- d[do.call(order, c(keys, list(method = "radix"))), , drop = FALSE]
+    }
     old <- utils::tail(duplicated(rbind(ref, d)), nrow(d))
     if (!setequal(d$Person, ref$Person) || sum(old) != nrow(ref))
-      stop("Each expansion must keep the same people and all reference ratings.", call. = FALSE)
+      stop("Design '", name, "' must keep the same people and all reference ratings.", call. = FALSE)
     # Group identical assignments, including the split between old and added cells.
     cells <- d[object$facets]
     key <- do.call(paste, lapply(cells, function(x) match(x, unique(x))))
@@ -322,6 +349,8 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
     counts <- c(Changed = 0, Corrected = 0, Worsened = 0)
     if (shifted) counts <- c(counts, OverBefore = 0, UnderBefore = 0, OverAfter = 0, UnderAfter = 0)
     targeted <- unavailable <- added <- 0L
+    unavailable_status <- character()
+    draws <- NULL
     for (group in groups) {
       i <- index[[group[1L]]]
       if (all(old[i])) next
@@ -330,10 +359,22 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
       added <- added + n * sum(!old[i])
       args$rating_plan <- cells[i[old[i]], , drop = FALSE]
       args$additional_plan <- cells[i[!old[i]], , drop = FALSE]
-      forecast <- do.call(mfrmr::classification_table, args)$additional
+      forecast <- withCallingHandlers(do.call(mfrmr::classification_table, args)$additional,
+        warning = function(w) {
+          # Report bootstrap limitations once for the entire comparison.
+          if (reps && startsWith(conditionMessage(w), "Calibration bootstrap for additional ratings."))
+            invokeRestart("muffleWarning")
+        })
+      if (reps) {
+        g <- calibration_draws(forecast$calibration, reps)
+        g$ErrorReduction <- g$ErrorReduction * (n / length(ids))
+        draws <- if (is.null(draws)) g else combine_calibrations(draws, g)
+      }
       result <- forecast$marginal
-      if (result$Status != "available") unavailable <- unavailable + n
-      else counts <- counts + n * unlist(result[names(counts)], use.names = FALSE)
+      if (result$Status != "available") {
+        unavailable <- unavailable + n
+        unavailable_status <- union(unavailable_status, result$Status)
+      } else counts <- counts + n * unlist(result[names(counts)], use.names = FALSE)
     }
     if (!targeted) stop("Each expansion must add ratings for at least one free person.", call. = FALSE)
     if (unavailable) counts[] <- NA_real_
@@ -348,9 +389,92 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
       row$OverReduction <- (counts[["OverBefore"]] - counts[["OverAfter"]])/length(ids)
       row$UnderReduction <- (counts[["UnderBefore"]] - counts[["UnderAfter"]])/length(ids)
     }
-    row
-  }))
+    if (detailed) {
+      row$TotalAdditionalRatings <- nrow(d) - nrow(ref)
+      row$Status <- if (unavailable) paste(unavailable_status, collapse = ", ") else "available"
+    }
+    if (reps) row <- cbind(row, calibration_summary(draws))
+    list(row = row, draws = draws)
+  })
+  out <- do.call(rbind, lapply(evaluated, "[[", "row"))
   if (!missing(shared_fraction)) out$SharedFraction <- shared_fraction
+  if (!detailed) return(out)
+  contrast <- paired <- replicates <- NULL
+  if (reps) replicates <- stats::setNames(lapply(evaluated, "[[", "draws"), others)
+  if (!is.null(pair)) {
+    gain <- out$ErrorReduction[match(pair, others)]
+    contrast <- data.frame(First = pair[1L], Second = pair[2L], Difference = gain[1L] - gain[2L],
+                           Status = if (all(is.finite(gain))) "available" else "See plan status.",
+                           row.names = NULL)
+    if (reps) {
+      paired <- combine_calibrations(replicates[[pair[1L]]], replicates[[pair[2L]]], subtract = TRUE)
+      contrast <- cbind(contrast, calibration_summary(paired))
+    }
+  }
+  if (reps) {
+    issues <- unique(c(out$Reason, contrast$Reason))
+    warning(paste(c("Exploratory calibration limits may have less than 95% coverage.",
+                    issues[nzchar(issues)]), collapse = " "), call. = FALSE)
+  }
+  list(plans = out, contrast = contrast, replicates = replicates, paired = paired,
+       calibration_seed = args$calibration_seed, rng_kind = if (reps) RNGkind())
+}
+
+# Align before aggregating. A missing assignment invalidates the whole plan
+# for that pilot, even when all other assignments were available.
+calibration_draws <- function(calibration, reps) {
+  d <- calibration$replicates
+  id <- seq_len(reps)
+  x <- data.frame(Replicate = id, Attempted = FALSE, Converged = FALSE, Ready = FALSE,
+                  ErrorReduction = NA_real_, Reason = "Missing pilot refit.", Warning = "")
+  if (is.null(d)) {
+    x$Reason <- calibration$summary$Reason
+    return(x)
+  }
+  if (anyDuplicated(d$Replicate) || !all(d$Replicate %in% id))
+    stop("Unexpected calibration replicate IDs.", call. = FALSE)
+  at <- match(d$Replicate, id)
+  x$Attempted[at] <- TRUE
+  cols <- c("Converged", "Ready", "ErrorReduction", "Reason", "Warning")
+  x[at, cols] <- d[cols]
+  x$ErrorReduction[!x$Converged | !x$Ready | !is.finite(x$ErrorReduction)] <- NA_real_
+  x
+}
+
+combine_calibrations <- function(a, b, subtract = FALSE) {
+  for (field in c("Attempted", "Converged", "Ready"))
+    a[[field]] <- a[[field]] & b[[field]]
+  for (field in c("Reason", "Warning")) {
+    x <- a[[field]]
+    y <- b[[field]]
+    a[[field]] <- ifelse(!nzchar(x), y, ifelse(!nzchar(y) | x == y, x, paste(x, y, sep = " / ")))
+  }
+  if (subtract) {
+    a$Difference <- a$ErrorReduction - b$ErrorReduction
+    a$ErrorReduction <- NULL
+  } else a$ErrorReduction <- a$ErrorReduction + b$ErrorReduction
+  a
+}
+
+calibration_summary <- function(draws) {
+  contrast <- "Difference" %in% names(draws)
+  values <- if (contrast) draws$Difference else draws$ErrorReduction
+  v <- values[is.finite(values)]
+  n <- length(v)
+  limits <- if (n >= 39L) stats::quantile(v, c(.025, .975), type = 6L, names = FALSE) else
+    c(NA_real_, NA_real_)
+  reason <- paste(c(
+    if (!any(draws$Attempted)) unique(draws$Reason) else if (n < nrow(draws))
+      "Some refits were unavailable. See replicates.",
+    if (any(nzchar(draws$Warning))) "Some refits emitted warnings. See replicates.",
+    if (n < 39L) "Limits require 39 usable refits." else if (n < 199L)
+      "Few refits give coarse tail estimates."), collapse = " ")
+  out <- data.frame(Requested = nrow(draws), Attempted = sum(draws$Attempted),
+    Converged = sum(draws$Converged), Ready = sum(draws$Ready), Usable = n,
+    BootstrapSE = stats::sd(v), Lower95 = limits[1L], Upper95 = limits[2L],
+    Positive = sum(v > 0), Zero = sum(v == 0), Negative = sum(v < 0),
+    Reason = reason)
+  out[[if (contrast) "FractionNegative" else "FractionWorse"]] <- if (n) mean(v < 0) else NA_real_
   out
 }
 

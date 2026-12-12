@@ -18,7 +18,8 @@ compare_rating_designs(designs, budget = NULL,
 \method{summary}{mfrmplanr_designs}(object, ...,
     type = c("overview", "additional"), reference = NULL,
     fit = NULL, cut_scores = 0, theta = NULL, theta_weights = NULL,
-    shared_fraction = 0, severity_shift = 0)
+    shared_fraction = 0, severity_shift = 0, pair = NULL,
+    calibration_reps = 0L, calibration_seed = NULL)
 
 \method{print}{mfrmplanr_designs}(x, ..., row.names = FALSE)
 }
@@ -64,6 +65,17 @@ compare_rating_designs(designs, budget = NULL,
   unnamed number for both blocks or specify \code{initial} and/or
   \code{additional} by name. Missing blocks use zero. Explicit use
   requires mfrmr support for this argument.}
+  \item{pair}{Optional character vector of two expansion names in
+  first-minus-second order. Only these expansions are evaluated.
+  Both must add the same number of rating cells, counting benchmarks.}
+  \item{calibration_reps}{Number of simulated pilot data sets. Zero
+  requests point estimates only. Positive values require a version of
+  \pkg{mfrmr} supporting pilot resampling in \code{classification_table()}.
+  Use a ready MML fit without empirical Bayes adjustment.}
+  \item{calibration_seed}{Nonnegative integer seed for the shared pilot
+  draws. A supplied seed preserves the caller's random state. With
+  resampling and no seed, one seed is drawn and returned for replay.
+  Box-Muller normal generation is unsupported for replay.}
   \item{object, x}{Result of \code{compare_rating_designs()}.}
   \item{...}{Arguments passed to data-frame printing by \code{print()}.}
   \item{row.names}{Whether to print row names.}
@@ -86,9 +98,32 @@ compare_rating_designs(designs, budget = NULL,
   and underclassification across all free people and sum to
   \code{ErrorReduction}. A negative component indicates more errors
   in that direction.
+
+  Supplying \code{pair} or requesting positive \code{calibration_reps}
+  returns a list. The point estimates above are in \code{plans}, with
+  \code{Status} and \code{TotalAdditionalRatings} including benchmarks.
+  The usual \code{AdditionalRatings} counts only ratings of free people.
+  For a pair, \code{contrast} reports the first plan's reduction minus
+  the second's in probability units. Positive \code{Difference} favors
+  the first. Multiply by 100 for percentage points. Examine both plans
+  as error may increase under both.
+
+  With resampling, \code{replicates} contains one table per plan, and
+  \code{paired} contains differences by pilot replicate for a pair.
+  \code{calibration_seed} and \code{rng_kind} record the random settings.
+  Unrequested components are \code{NULL}. The summary tables give
+  \code{Requested}, \code{Attempted}, \code{Converged}, \code{Ready} and
+  \code{Usable} counts across all required assignments. They also give
+  the sample standard deviation (\code{BootstrapSE}, at least two usable
+  draws), exploratory \code{Lower95} and \code{Upper95} limits, sign
+  counts and a \code{Reason} for unavailable results or cautions.
+  \code{FractionWorse} counts increases over the initial error rate as
+  a fraction of usable plan draws. \code{FractionNegative} is the
+  fraction of usable paired draws favoring the second plan. Ties remain
+  in each denominator. These frequencies do not give posterior probabilities.
 }
 \details{
-For \code{type = "additional"}, all designs must contain the same people,
+For \code{type = "additional"}, all evaluated designs must contain the same people,
 and each alternative must retain every reference rating and add at least
 one rating for a free person. Fixed benchmark scripts are excluded.
 The forecast averages over the actual assignments with a common ability
@@ -104,6 +139,23 @@ scoring rules. This scenario does not estimate changes in severity.
 Use fitted weights only if the pilot represents the target population.
 For targeted follow-up after observing scores, use the initial-score
 probabilities from \code{mfrmr::classification_table()} directly.
+
+Resampling replays the same simulated pilot data and MML refits for each
+distinct assignment within each evaluated plan. Computation grows with
+the number of such assignments. Scoring decisions, target population
+weights (including fitted weights), allocation and sensitivity assumptions
+stay fixed. This quantifies pilot calibration uncertainty only. People
+without additional ratings contribute zero. A missing assignment makes
+that plan's draw unavailable. Paired differences use matching replicate
+IDs with usable results in both plans. Individual summaries retain draws
+that are usable in only one plan.
+
+The limits use the 2.5 and 97.5 percentiles of the corresponding draws
+(\code{quantile} type 6) with at least 39 usable refits. Tail estimates
+can be coarse even at that minimum. A warning accompanies resampling
+because coverage can fall below 95 percent. Specify the pair before
+seeing the results. The limits do not account for choosing the best
+plan after screening multiple candidates.
 
 With fixed abilities, \code{audits[[i]]$benchmarks} counts distinct scripts by
 component and panel. A contrast is \code{GraphEstimable} when its rater weights
@@ -139,15 +191,29 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
     "classification_table" \%in\% getNamespaceExports("mfrmr") &&
     "additional_plan" \%in\% names(formals(mfrmr::classification_table))) {
   d <- mfrmr::load_mfrmr_data("example_core")
-  pilot <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score")
+  pilot <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score", method = "MML")
   cells <- d[c("Person", "Rater", "Criterion")]
   candidates <- compare_rating_designs(list(
     first = subset(cells, Rater == "R01"),
-    second = subset(cells, Rater \%in\% c("R01", "R04"))
+    A = subset(cells, Rater \%in\% c("R01", "R02")),
+    B = subset(cells, Rater \%in\% c("R01", "R04"))
   ))
   th <- seq(-4.975, 4.975, by = 0.05)
   summary(candidates, type = "additional", reference = "first", fit = pilot,
           cut_scores = 0, theta = th, theta_weights = stats::dnorm(th))
+  comparison_ab <- summary(candidates, type = "additional", reference = "first",
+      fit = pilot, theta = th, theta_weights = stats::dnorm(th), pair = c("A", "B"))
+  comparison_ab$contrast
+  \donttest{
+  if ("calibration_reps" \%in\% names(formals(mfrmr::classification_table))) {
+    # Expect a warning about exploratory coverage. Positive differences favor A.
+    res <- summary(candidates, type = "additional", reference = "first",
+        fit = pilot, theta = th, theta_weights = stats::dnorm(th),
+        pair = c("A", "B"), calibration_reps = 199L, calibration_seed = 41L)
+    print(res$plans)
+    print(res$contrast)
+  }
+  }
   if ("shared_fraction" \%in\% names(formals(mfrmr::classification_table)))
     summary(candidates, type = "additional", reference = "first", fit = pilot,
             theta_weights = "fitted", shared_fraction = 0.5)

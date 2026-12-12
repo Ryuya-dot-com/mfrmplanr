@@ -52,6 +52,40 @@ remotes::install_github("Ryuya-dot-com/mfrmr@development/0.4.0-fixed-abilities",
 remotes::install_github("Ryuya-dot-com/mfrmplanr@development/benchmark-planning", upgrade = "never")
 ```
 
+### Which additional rater reduces classification errors more?
+
+This development example requires an mfrmr build with `additional_plan`,
+`calibration_reps` and `calibration_seed` in `classification_table()`.
+Every script keeps its first four ratings. Choose the two possible second
+raters before examining their predicted gains. The example sets the pass
+cut at zero and uses a standard normal target population.
+
+```r
+library(mfrmplanr)
+d <- mfrmr::load_mfrmr_data("example_core")
+pilot <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score", method = "MML")
+cells <- d[c("Person", "Rater", "Criterion")]
+plans <- compare_rating_designs(list(
+  initial = subset(cells, Rater == "R01"),
+  A = subset(cells, Rater %in% c("R01", "R02")),
+  B = subset(cells, Rater %in% c("R01", "R04"))
+))
+th <- seq(-4.975, 4.975, by = 0.05)
+result <- summary(plans, type = "additional", reference = "initial", fit = pilot,
+                  theta = th, theta_weights = dnorm(th), pair = c("A", "B"),
+                  calibration_reps = 199L, calibration_seed = 41L)
+result$plans
+result$contrast
+```
+
+Positive `Difference` favors A. Multiply by 100 for percentage points.
+Inspect `ErrorReduction` for both plans as either could increase errors.
+The warning flags possible undercoverage of the exploratory limits.
+Only pilot refits usable for both plans contribute to the paired limits.
+The fractions below zero describe simulated refits. They cannot establish
+which plan is best after searching many candidates. Set `calibration_reps`
+to zero for a quick comparison of point estimates.
+
 ### Would a single missing script change the decision?
 
 Use a build of mfrmr that supports `leave_one_out` in `mfrm_contrasts()`.
