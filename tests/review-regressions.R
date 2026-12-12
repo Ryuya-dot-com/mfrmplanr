@@ -111,7 +111,9 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
       stopifnot(inherits(fit,"mfrm_testlet"), abs(fit$testlet_variance[1L]-sim$replicates$TestletVariance1)<1e-6)
       if (requireNamespace("ggplot2", quietly=TRUE)) {
         p <- plot_representative_fit(fit, type="wright")
-        stopifnot(inherits(p,"ggplot"), nrow(p$data)==nrow(fit$person)+nrow(fit$facets))
+        stopifnot(inherits(p,"ggplot"), nrow(p$data)==nrow(fit$person)+nrow(fit$facets),
+                  is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption),
+                  identical(attr(p,"mfrmplanr_notes"), "Random-testlet MML"))
       }
     }
   }

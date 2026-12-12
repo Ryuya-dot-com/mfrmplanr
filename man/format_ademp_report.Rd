@@ -36,7 +36,7 @@ simulation report mode).}
 simulation settings used when \code{x} is an \code{mfrmplanr_designs} object.
 Ignored when \code{x} is an \code{mfrmplanr_simulation} object, which reads its
 stored specification and provenance directly.}
-\item{panel_tolerance}{Optional nonnegative practical-equivalence tolerance in
+\item{panel_tolerance}{Optional nonnegative tolerance or pair of lower and upper limits containing zero in
 logits passed to \code{summary(x, type = "contrasts", tolerance = ...)}.}
 \item{targets}{Named list of ranking thresholds (\code{min_usable_rate},
 \code{min_person_r2}, \code{max_person_rmse}, \code{max_rater_rmse},

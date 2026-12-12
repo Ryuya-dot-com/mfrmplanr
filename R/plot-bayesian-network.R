@@ -113,9 +113,9 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
     ggplot2::geom_point(ggplot2::aes(colour = Role), size = 9) +
     ggplot2::geom_label(ggplot2::aes(label = Label, colour = Role),
                         vjust = -0.55, size = 3.2, fill = "white", show.legend = FALSE) +
-    ggplot2::scale_colour_manual(values = cols, name = NULL) +
+    ggplot2::scale_colour_manual(values = cols) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.45, 0.45), y = range(lay$Y) + c(-0.50, 0.60)) +
-    ggplot2::labs(x = NULL, y = NULL) +
+    ggplot2::labs(x = NULL, y = NULL, colour = NULL) +
     ggplot2::theme_bw(base_size = base_size) +
     ggplot2::theme(
       axis.text = ggplot2::element_blank(),
@@ -225,9 +225,9 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
     ggplot2::geom_point(ggplot2::aes(colour = Stage), size = 9.5) +
     ggplot2::geom_label(ggplot2::aes(label = TopState, colour = Stage),
                         vjust = -0.48, size = 3.0, fill = "white", show.legend = FALSE) +
-    ggplot2::scale_colour_manual(values = cols, name = NULL) +
+    ggplot2::scale_colour_manual(values = cols) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.5, 0.5), y = range(lay$Y) + c(-0.55, 0.68)) +
-    ggplot2::labs(x = NULL, y = NULL) +
+    ggplot2::labs(x = NULL, y = NULL, colour = NULL) +
     ggplot2::theme_bw(base_size = base_size) +
     ggplot2::theme(
       axis.text = ggplot2::element_blank(),

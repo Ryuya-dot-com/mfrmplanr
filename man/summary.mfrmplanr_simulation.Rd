@@ -8,7 +8,7 @@ Fair Average evaluation, with explicit denominators.}
 \method{summary}{mfrmplanr_simulation}(object,
     type = c("overview", "targets", "conditions", "specification",
              "contrasts", "decisions", "precision", "ranking", "fair_average",
-             "diagnostics", "bias", "fit_screen", "residual_pca"), ...)
+             "diagnostics", "bias", "fit_screen", "residual_pca", "influence"), ...)
 \method{print}{mfrmplanr_simulation}(x, ..., row.names = FALSE)
 }
 \arguments{
@@ -21,9 +21,13 @@ decisions summarizes cut decisions, precision summarizes user-specified precisio
 goals. Fair average reports common-reference score recovery and conditional
 interval coverage. Diagnostics summarizes retained separation and level fit.
 Fit screen reports replication events for any rater and optionally one named rater.
-Residual PCA summarizes availability over all planned replications.}
+Residual PCA summarizes availability over all planned replications.
+Influence summarizes optional deletion checks by design and contrast.}
 \item{...}{Additional arguments. Passed to data-frame printing by print;
 for decisions: cuts, scale, inclusive, tolerance, by_replicate, stratify and breaks, described below.
+For influence, use \code{tolerance} for a symmetric half-width or a pair of
+limits containing zero in logits and \code{by_replicate = TRUE} for individual
+replications. These options use stored intervals and do not trigger refits.
 For contrasts: optional nonnegative \code{tolerance} appending three-zone directional signal, equivalence, hold, and Type S counts and rates, and \code{scale = c("logit", "reporting")} mapping the estimate, interval endpoints and truth through the same monotone expected-score difference at symmetric shifts about zero. The reference uses centered steps, equally weighted PCM step-owner curves and a centered normal ability distribution with the generating SD. The reporting-scale SE uses the derivative at the estimated contrast.
 For precision: targets, metric and tolerance, described below.
 For ranking: \code{min_usable_rate} (default 0.90), \code{min_person_r2},
@@ -39,6 +43,29 @@ posterior statistics keep those entries unavailable. For bias:
 \item{row.names}{Whether print displays row names.}
 }
 \details{
+With \code{type = "influence"}, Planned includes every scheduled replication.
+BaselineProvided counts usable original intervals. NoUnits counts usable
+baselines without eligible omissions. Omissions and Comparable count
+individual deletions. Complete counts replications with at least one
+omission and all intervals comparable. MeanMaxAbsChange averages the
+largest absolute logit shift within each complete replication.
+AnyUnavailable counts replications with an unusable deletion interval.
+LostDirectOverlap counts replications losing all directly shared persons
+after at least one deletion. Model assumptions may still support an interval.
+
+When a tolerance is supplied, AnyChanged counts replications with a
+confirmed change among equivalence, review in either direction and hold,
+even if other deletions failed. Stable requires complete checks with no
+change. StableHold counts decisions that always remain on hold.
+StableConclusive counts the remaining stable decisions, which may be
+incorrect. Unresolved counts the rest, including missing baselines, no
+eligible units, or incomplete checks without a confirmed change.
+The three counts AnyChanged, Stable and Unresolved sum to Planned.
+Rates use Planned as the denominator. Compare the number of deletions
+as well as the rates. More deletions give more opportunities to detect
+a change. With \code{by_replicate = TRUE}, AnyChanged is missing for
+unresolved cases and MaxAbsChange uses the available comparable checks.
+
 \code{person_all} requires every planned person to have a usable score;
 \code{person_available} evaluates the finite subset after the same readiness
 and category-support gates. \code{rater_panel} requires all panel raters and

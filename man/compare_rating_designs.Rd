@@ -15,7 +15,10 @@ compare_rating_designs(designs, budget = NULL,
                        rater_panels = NULL, person_anchors = NULL,
                        rater_contrasts = NULL)
 
-\method{summary}{mfrmplanr_designs}(object, ...)
+\method{summary}{mfrmplanr_designs}(object, ...,
+    type = c("overview", "additional"), reference = NULL,
+    fit = NULL, cut_scores = 0, theta = NULL, theta_weights = NULL,
+    shared_fraction = 0, severity_shift = 0)
 
 \method{print}{mfrmplanr_designs}(x, ..., row.names = FALSE)
 }
@@ -39,6 +42,28 @@ compare_rating_designs(designs, budget = NULL,
   Simulation inherits these targets. For a benchmark audit, panel labels alone
   request pairwise differences between equally weighted panel means. When all
   candidates contain the same raters, simulation inherits these panel targets.}
+  \item{type}{The usual assignment overview, or \code{"additional"}
+  to compare plans retaining the reference ratings and adding new cells.}
+  \item{reference}{Name of the initial design for additional ratings.}
+  \item{fit}{A common, calibrated RSM or PCM pilot fit with all planned
+  facet levels. Requires a version of \pkg{mfrmr} whose
+  \code{classification_table()} accepts \code{additional_plan}.}
+  \item{cut_scores}{Strictly increasing true and operational ability cuts
+  in logits for the weighted likelihood (WLE) decisions.}
+  \item{theta, theta_weights}{Ability grid and nonnegative population
+  weights with positive total mass. Alternatively, use
+  \code{theta_weights = "fitted"} to average over the MML pilot
+  population. Then \code{theta} is optional. Its automatic grid
+  and pilot weights come from \code{mfrmr::classification_table()}.}
+  \item{shared_fraction}{Assumed fraction, between zero and one, sharing a
+  conditional quantile across the original and additional totals. The
+  default is conditional independence. This option and fitted weights
+  require a version of mfrmr supporting \code{shared_fraction}.}
+  \item{severity_shift}{Assumed change in operational severity from the
+  pilot in logits. Positive values imply stricter ratings. Supply one
+  unnamed number for both blocks or specify \code{initial} and/or
+  \code{additional} by name. Missing blocks use zero. Explicit use
+  requires mfrmr support for this argument.}
   \item{object, x}{Result of \code{compare_rating_designs()}.}
   \item{...}{Arguments passed to data-frame printing by \code{print()}.}
   \item{row.names}{Whether to print row names.}
@@ -46,8 +71,40 @@ compare_rating_designs(designs, budget = NULL,
 \value{
   An object of class \code{mfrmplanr_designs} containing \code{overview},
   \code{designs}, \code{audits}, and declared facet names.
+  With \code{type = "additional"}, the summary returns the number of free
+  people, those receiving extra ratings, additional rating cells, people
+  with unavailable comparisons and expected counts of changes, corrected
+  errors and new errors. \code{ErrorReduction} is expected corrections
+  minus new errors divided by all free people, including those whose
+  plan is unchanged. A negative value indicates an increase in error.
+  If a required comparison is unavailable the expected counts and
+  reduction are missing. When explicitly supplied, \code{SharedFraction}
+  records the assumption used for every comparison. Supplying
+  \code{severity_shift}, including zero, adds \code{InitialSeverityShift},
+  \code{AdditionalSeverityShift}, \code{OverReduction} and
+  \code{UnderReduction}. The last two give reductions in overclassification
+  and underclassification across all free people and sum to
+  \code{ErrorReduction}. A negative component indicates more errors
+  in that direction.
 }
 \details{
+For \code{type = "additional"}, all designs must contain the same people,
+and each alternative must retain every reference rating and add at least
+one rating for a free person. Fixed benchmark scripts are excluded.
+The forecast averages over the actual assignments with a common ability
+distribution. It assumes fixed calibration, assignment independent of
+ability and responses, and independent ratings within each block
+conditional on ability. The two totals are also conditionally independent
+by default. Increasing \code{shared_fraction} couples their quantiles
+without changing either marginal distribution. The fraction describes
+a sensitivity scenario and is not estimated from peer assignments.
+Each severity shift is common to all ratings in its block across the
+plans. It changes response probabilities while preserving the pilot
+scoring rules. This scenario does not estimate changes in severity.
+Use fitted weights only if the pilot represents the target population.
+For targeted follow-up after observing scores, use the initial-score
+probabilities from \code{mfrmr::classification_table()} directly.
+
 With fixed abilities, \code{audits[[i]]$benchmarks} counts distinct scripts by
 component and panel. A contrast is \code{GraphEstimable} when its rater weights
 sum to zero within each component lacking a benchmark. \code{CriticalIDs} lists
@@ -77,5 +134,26 @@ split <- linked[c(1, 4, 5, 8), ]
 comparison <- compare_rating_designs(list(linked = linked, split = split),
                                      budget = 8, max_essays_per_rater = 2)
 summary(comparison)
+
+if (requireNamespace("mfrmr", quietly = TRUE) &&
+    "classification_table" \%in\% getNamespaceExports("mfrmr") &&
+    "additional_plan" \%in\% names(formals(mfrmr::classification_table))) {
+  d <- mfrmr::load_mfrmr_data("example_core")
+  pilot <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score")
+  cells <- d[c("Person", "Rater", "Criterion")]
+  candidates <- compare_rating_designs(list(
+    first = subset(cells, Rater == "R01"),
+    second = subset(cells, Rater \%in\% c("R01", "R04"))
+  ))
+  th <- seq(-4.975, 4.975, by = 0.05)
+  summary(candidates, type = "additional", reference = "first", fit = pilot,
+          cut_scores = 0, theta = th, theta_weights = stats::dnorm(th))
+  if ("shared_fraction" \%in\% names(formals(mfrmr::classification_table)))
+    summary(candidates, type = "additional", reference = "first", fit = pilot,
+            theta_weights = "fitted", shared_fraction = 0.5)
+  if ("severity_shift" \%in\% names(formals(mfrmr::classification_table)))
+    summary(candidates, type = "additional", reference = "first", fit = pilot,
+            theta_weights = "fitted", severity_shift = c(additional = -0.4))
+}
 comparison$audits$split$raters
 }

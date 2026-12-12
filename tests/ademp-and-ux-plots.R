@@ -80,6 +80,10 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
   )
 
   p_ct <- plot(sim, type = "contrasts", tolerance = 0.30)
+  asymmetric <- plot(sim, type = "contrasts", tolerance = c(-.2, .4))
+  stopifnot(identical(asymmetric$layers[[2L]]$data$Ref, c(-.2, .4)),
+            inherits(ggplot2::ggplot_build(asymmetric), "ggplot_built"),
+            grepl("[-0.2, 0.4]", format_ademp_report(sim, panel_tolerance = c(-.2, .4)), fixed = TRUE))
   stopifnot(
     inherits(ggplot2::ggplot_build(p_ct), "ggplot_built"),
     is.null(p_ct$labels$title),

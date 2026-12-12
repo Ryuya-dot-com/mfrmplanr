@@ -127,7 +127,9 @@ frame of candidate readiness probabilities; \code{query_bn_risk()} returns an
 \code{mfrmplanr_bn_query} posterior summary.
 Network plots store generating conditions or the forecast basis and supplied
 evidence in \code{attr(p, "mfrmplanr_notes")}. Add an optional title or
-caption to a static plot with \code{ggplot2::labs()}.
+caption to a static plot with \code{ggplot2::labs()}. The legend keys
+have no heading by default. To supply one, use
+\code{p + ggplot2::labs(colour = "Node group")}.
 }
 \examples{
 edges <- data.frame(

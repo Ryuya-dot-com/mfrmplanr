@@ -1,6 +1,7 @@
 summary.mfrmplanr_simulation <- function(object,
-    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "fair_average", "diagnostics", "bias", "fit_screen", "residual_pca"), ...) {
+    type = c("overview", "targets", "conditions", "specification", "contrasts", "decisions", "precision", "ranking", "fair_average", "diagnostics", "bias", "fit_screen", "residual_pca", "influence"), ...) {
   type <- match.arg(type)
+  if (type == "influence") return(summarize_contrast_deletions(object, ...))
   if (type == "bias") return(summarize_bias_screen(object, ...))
   if (type == "fit_screen") return(summarize_fit_screen(object, ...))
   if (type == "diagnostics") return(summarize_simulation_diagnostics(object, ...))

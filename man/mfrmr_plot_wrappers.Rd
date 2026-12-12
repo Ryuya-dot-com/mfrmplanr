@@ -15,10 +15,10 @@ plot_design_information(comparison, design = NULL, fit = NULL,
                         criterion_difficulty = NULL, facet_effects = NULL,
                         model = c("RSM", "PCM"), step_facet = NULL,
                         rating_min = 0L,
-                        type = c("information", "ccc"),
+                        type = c("information", "ccc", "level_information"),
                         theta_range = c(-4, 4), theta_points = 201L,
                         palette = c("okabe_ito", "viridis", "monochrome"),
-                        base_size = 11, interactive = FALSE, ...)
+                        base_size = 11, interactive = FALSE, ..., by = NULL)
 
 fit_design_replicate(simulation, design = NULL, replicate = 1L)
 
@@ -37,6 +37,12 @@ plot_representative_fit(x, design = NULL, replicate = 1L,
 \item{fit}{Optional pilot \code{mfrm_fit} calibration.}
 \item{thresholds, rater_severity, criterion_difficulty, facet_effects, model, step_facet, rating_min}{Planning parameters used to construct an exact theoretical calibration when \code{fit} is omitted.}
 \item{type}{Plot view passed to \pkg{mfrmr}.}
+\item{by}{Optional facet name such as \code{"Rater"} or \code{"Criterion"}.
+Requires a version of \pkg{mfrmr} supporting \code{compute_information(by = ...)}.
+With \code{type = "level_information"}, show each level's contribution.
+With \code{"ccc"}, show its exposure-weighted category probabilities.
+The theoretical design uses average exposure per person. A pilot fit uses
+the first planned person's assignment.}
 \item{theta_range, theta_points}{Ability grid passed to \code{mfrmr::compute_information()}.}
 \item{simulation}{Result of \code{simulate_rating_designs()}.}
 \item{replicate}{Recorded integer replicate ID to replay. An excluded design or replication with no attempted calibration reports its original exclusion reason.}
@@ -49,6 +55,10 @@ plot_representative_fit(x, design = NULL, replicate = 1L,
 \code{fit_design_replicate()} replays the original calibration, including complete criterion bundles, testlet population constraints and the preceding score columns used for a batch warm start. It returns an \code{mfrm_fit} or, for hierarchical MML, an \code{mfrm_testlet}. Testlet plots support \code{"wright"} and \code{"persons"}.
 \code{plot_design_information()} and \code{plot_representative_fit()} return a
 \pkg{ggplot2} object or, when \code{interactive = TRUE}, a \pkg{plotly} widget.
+Titles, subtitles and captions are omitted by default. Read the notes
+with \code{attr(p, "mfrmplanr_notes")}. Add your own labels with
+\code{p + ggplot2::labs(title = "Study 1", caption = "First session")}
+or edit an interactive widget with \code{plotly::layout()}.
 }
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{simulate_rating_designs}}}
 \examples{

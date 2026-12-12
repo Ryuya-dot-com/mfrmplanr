@@ -29,7 +29,7 @@ structural facet scale ratio (\code{"scale_ratio"}).}
 \item{contrast}{Name of one stored facet contrast when
 using full or half interval width, \code{type = "contrasts"}, or
 \code{type = "coverage"}. Optional if exactly one contrast was stored.}
-\item{tolerance}{Optional nonnegative practical-equivalence tolerance in logits
+\item{tolerance}{Optional nonnegative tolerance or pair of lower and upper limits containing zero in logits
 for \code{type = "contrasts"} (defaults to \code{0.30}).}
 \item{palette}{Color-vision-safe palette (\code{"okabe_ito"}, \code{"viridis"},
 or \code{"monochrome"}).}

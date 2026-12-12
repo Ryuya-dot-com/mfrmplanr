@@ -37,7 +37,7 @@ plot.mfrmplanr_simulation <- function(x, y = NULL,
     p <- if (type == "coverage") {
       plot_contrast_coverage(tb, language, palette, base_size)
     } else {
-      plot_three_zone_contrasts(x, tb, tolerance, palette, base_size)
+      plot_three_zone_contrasts(x, tb, palette, base_size)
     }
     if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
     return(p)
@@ -136,7 +136,7 @@ select_plot_contrast <- function(x, contrast, tolerance = NULL) {
   tb[tb$Contrast == contrast, , drop = FALSE]
 }
 
-plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
+plot_three_zone_contrasts <- function(x, tb, palette, base_size) {
   contrast <- tb$Contrast[1L]
   ci_rows <- contrast_rows_with_basis(x)
   ov <- x$comparison$overview
@@ -156,7 +156,7 @@ plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
 
   est_stats <- lapply(tb$Design, function(dn) {
     r <- ci_rows[ci_rows$Design == dn & ci_rows$Contrast == contrast, , drop = FALSE]
-    ok <- r$Provided
+    ok <- provided_contrast_intervals(r)
     tr <- unique(r$Truth[is.finite(r$Truth)])
     data.frame(
       MeanEstimate = if (any(ok)) finite_mean(r$Estimate[ok]) else NA_real_,
@@ -168,10 +168,12 @@ plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
   })
   tb <- cbind(tb, do.call(rbind, est_stats))
 
-  p1_lbl <- sprintf("Three-zone decision rate (%% of planned runs, +/-%.2f)", tol_use)
+  limits <- c(tb$ToleranceLower[1L], tb$ToleranceUpper[1L])
+  band <- paste0("[", paste(format(limits, trim = TRUE, digits = 6), collapse = ", "), "]")
+  p1_lbl <- sprintf("Three-zone decision rate (%% of planned runs, %s)", band)
   level <- format(100 * tb$Level[1L], trim = TRUE)
-  p2_lbl <- sprintf("Mean contrast & %s%% CI vs +/-%.2f logits", level, tol_use)
-  zone_lvls <- c("Positive (> +tol)", "Equivalent (within +/-tol)", "Hold / inconclusive", "Negative (< -tol)")
+  p2_lbl <- sprintf("Mean contrast & %s%% CI vs %s logits", level, band)
+  zone_lvls <- c("Above tolerance", "Equivalent (within tolerance)", "Hold / inconclusive", "Below tolerance")
   zone_cols <- if (palette == "monochrome") {
     stats::setNames(c("#1f2937", "#9ca3af", "#e5e7eb", "#4b5563"), zone_lvls)
   } else if (palette == "viridis") {
@@ -205,7 +207,7 @@ plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
 
   ref_df <- data.frame(
     Panel = factor(rep(p2_lbl, 2L), levels = c(p1_lbl, p2_lbl)),
-    Ref = c(-tol_use, tol_use),
+    Ref = limits,
     stringsAsFactors = FALSE
   )
   tr_vals <- unique(tb$Truth[is.finite(tb$Truth)])
@@ -252,9 +254,9 @@ plot_three_zone_contrasts <- function(x, tb, tol_use, palette, base_size) {
   }
 
   notes <- c(
-    sprintf("Contrast: %s; three-zone practical equivalence tolerance: +/-%.3f logits.", contrast, tol_use),
+    sprintf("Contrast %s uses a practical equivalence band of %s logits.", contrast, band),
     "Decision rates use all planned replications in the denominator (unattempted or non-provided intervals count as Hold).",
-    sprintf("Lower panel displays the mean contrast estimate and mean %s%% Wald CI bounds among provided replications. Dashed lines mark +/-tolerance and the dotted line marks the generating truth (when constant).", level)
+    sprintf("Lower panel displays the mean contrast estimate and mean %s%% Wald CI bounds among provided replications. Dashed lines mark the tolerance limits and the dotted line marks the generating truth (when constant).", level)
   )
   attr(p, "mfrmplanr_summary") <- tb
   attr(p, "mfrmplanr_notes") <- notes

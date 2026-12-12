@@ -34,10 +34,7 @@ format_ademp_report <- function(x,
     stop("`x` must be an 'mfrmplanr_designs' (preregistration) or 'mfrmplanr_simulation' (completed report) object.",
          call. = FALSE)
   }
-  if (!is.null(panel_tolerance) && (!is.numeric(panel_tolerance) || length(panel_tolerance) != 1L ||
-      !is.finite(panel_tolerance) || panel_tolerance < 0)) {
-    stop("`panel_tolerance` must be NULL or a nonnegative finite scalar.", call. = FALSE)
-  }
+  if (!is.null(panel_tolerance)) limits <- contrast_tolerance_limits(panel_tolerance)
   if (!is.list(targets)) stop("`targets` must be a list of decision thresholds.", call. = FALSE)
 
   md_table <- function(df) {
@@ -209,7 +206,7 @@ format_ademp_report <- function(x,
   if (!is.null(r_con_use)) {
     aims <- c(aims, sprintf("- Evaluate rater severity contrast(s) (`%s`)%s.",
                             paste(names(r_con_use), collapse = ", "),
-                            if (!is.null(panel_tolerance)) sprintf(" under a three-zone equivalence/review tolerance of +/-%.3f logits", panel_tolerance) else ""))
+                            if (!is.null(panel_tolerance)) sprintf(" under a three-zone equivalence/review tolerance of [%g, %g] logits", limits[1L], limits[2L]) else ""))
   }
   if (!is.null(c_con_use)) {
     aims <- c(aims, sprintf("- Evaluate criterion difficulty contrast(s) (`%s`).", paste(names(c_con_use), collapse = ", ")))
@@ -330,7 +327,7 @@ format_ademp_report <- function(x,
       ct_cols <- intersect(
         c("Design", "Contrast", "SharedPersons", "Planned", "Provided",
           "ConditionalCoverage", "Bias", "RMSE", "MeanHalfWidth",
-          "PositiveRate", "NegativeRate", "EquivalenceRate", "HoldRate", "TypeSRate"),
+          "ToleranceLower", "ToleranceUpper", "PositiveRate", "NegativeRate", "EquivalenceRate", "HoldRate", "TypeSRate"),
         names(ct)
       )
       sec <- c(sec, "", "### 6.2 Facet Contrast & Three-Zone Summary", "", md_table(ct[, ct_cols, drop = FALSE]))

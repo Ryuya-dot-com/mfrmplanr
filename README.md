@@ -52,6 +52,32 @@ remotes::install_github("Ryuya-dot-com/mfrmr@development/0.4.0-fixed-abilities",
 remotes::install_github("Ryuya-dot-com/mfrmplanr@development/benchmark-planning", upgrade = "never")
 ```
 
+### Would a single missing script change the decision?
+
+Use a build of mfrmr that supports `leave_one_out` in `mfrm_contrasts()`.
+The following small example assumes one script per person and a tolerance
+of ±0.30 logit. It demonstrates the workflow with five replications.
+
+```r
+library(mfrmplanr)
+d <- expand.grid(Person = 1:24, Rater = c("A", "B"), Criterion = c("x", "y"))
+plan <- compare_rating_designs(list(full = d))
+sim <- simulate_rating_designs(plan, thresholds = c(-1, 0, 1),
+  rater_severity = c(A = -.3, B = .3), criterion_difficulty = c(x = -.1, y = .1),
+  rater_contrasts = list(B_minus_A = c(A = -1, B = 1)), method = "CML",
+  leave_one_out = "shared", seed = 284, nsim = 5)
+summary(sim, type = "influence", tolerance = .30)
+summary(sim, type = "contrasts", tolerance = .30)
+```
+
+Check how often **every** deletion could be evaluated (`Complete`).
+`StableConclusive` counts replications with the same conclusive decision
+throughout, while `StableHold` counts persistent uncertainty. Read these
+alongside interval coverage and the direction of the signal.
+`AnyChanged` counts confirmed changes even when other checks failed.
+With more shared scripts there are more chances to detect a change.
+Inspect `sim$influence` for each omitted person and reason.
+
 ### Quick Start in 3 Steps
 
 To explore interactively without writing R code, open the [Standalone Web Planner](https://ryuya-dot-com.github.io/mfrmplanr/app/) or run `mfrmplanr::launch_planner()` and click one of the **Quick Start by Goal** cards at the top of the screen.
@@ -168,6 +194,19 @@ requirement applies to the entire rater panel. A low RMSE in the handful of
 replications retaining every rater cannot qualify a design. The table reports
 both counts over all planned runs. A roster is recommended only for a
 confirmed passing plan within the specified workload limits.
+
+## Can the assignment identify changes in individual raters?
+
+With a development build exporting `mfrmr::mfrm_change_design()`, compare the planned assignment and a missed session before collecting grades. The named target definition also goes to `mfrmr::mfrm_change_estimates()` after calibration. For separate criterion calibrations, pass the appropriate roster for each criterion.
+
+```r
+design <- mfrmr::mfrm_change_design(roster, "TeacherID", "RecordingID", "Visit",
+                                    c("Before", "After"))
+audit_change_design(design, list(planned = rep(TRUE, nrow(roster)),
+    one_absence = !(roster$TeacherID == "J1" & roster$Visit == "After")))
+```
+
+The audit distinguishes missing target levels from unlinked contrasts. An estimable contrast may still have a wide interval or no finite estimate after scoring.
 
 ## Plan a rater-by-criterion bias screen
 
@@ -395,6 +434,14 @@ rubrics and missingness are described below.
 
 ## Related planning analyses
 
+With a compatible mfrmr build, pass `by = "Rater"` and
+`type = "level_information"` to `plot_design_information()` to see how
+much each rater contributes at the cut. Use `type = "ccc"` with the same
+facet to compare category use. Contributions reflect both assignment
+frequency and measurement precision. A theoretical curve uses mean
+exposure per person. When supplying `fit`, this plot shows the first
+planned person's assignment.
+
 For a calibrated pilot, use `mfrmr::compute_information(rating_plan = ...)`
 to compare conditional information and SEM around a specified ability
 range, using each examinee's assigned contexts. Report the distribution
@@ -554,8 +601,12 @@ plot(comparison, type = "workload", design = "planned")
 ```
 
 Plots use `theme_bw()` and return editable ggplot objects. Titles, subtitles
-and captions are optional. For example, add
-`p + ggplot2::labs(title = "Rating assignments")` for a presentation. Assignment
+and captions are omitted by default. For example, use
+`p <- plot(comparison, type = "assignment", design = "planned")` and
+`p + ggplot2::labs(title = "Rating assignments", caption = "First session")`.
+For an interactive widget, use `plotly::layout(w, title = "Rating assignments")`.
+When no raters share an examinee, the matrix retains its axes and a message
+explains the empty result. Assignment
 markers distinguish complete and partial rubrics. Shared counts count each
 examinee once per rater pair, irrespective of criterion count. Off-diagonal
 blanks mean zero shared examinees; the diagonal is omitted. Workload bars count

@@ -28,7 +28,8 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         se_type = c("model", "sandwich", "cluster_adjusted"),
                         halo_remedy = c("none", "bundle_sum", "testlet_mml"),
                         testlet_facets = NULL,
-                        screen_top_k = NULL)
+                        screen_top_k = NULL,
+                        leave_one_out = c("none", "shared", "person"))
 }
 \arguments{
   \item{bias_target}{Optional list with character IDs \code{rater} and \code{criterion}
@@ -92,6 +93,12 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   dependence) used when \code{halo_remedy = "testlet_mml"}. Defaults to
   \code{c(task_facet, "Rater")} when \code{bn_model} specifies a positive
   \code{task_sd}, and \code{"Rater"} otherwise.}
+  \item{leave_one_out}{By default no extra fits. With supplied rater or
+  criterion contrasts, use \code{"shared"} to remove each person observed
+  on both sides of the contrast in turn. Use \code{"person"} for all
+  observed persons. All ratings of that person are removed together.
+  Requires a version of \pkg{mfrmr} supporting this option, ordinary JML,
+  CML or MML, model SEs and \code{halo_remedy = "none"}.}
   \item{screen_top_k}{Optional positive integer running
   \code{\link{screen_candidate_designs}} across all candidates first and executing
   Monte Carlo calibrations only on the top \code{screen_top_k} ranked designs
@@ -392,6 +399,17 @@ quantile. These are marginal, unadjusted intervals, not simultaneous intervals
 or sandwich intervals. The approximation depends on calibration method and
 information; nominal confidence does not guarantee finite-sample coverage.
 
+For deletion analysis, each replication with a usable baseline interval
+uses the same simulated ratings to refit after each selected omission.
+The optional \code{influence} table records per-omission estimates, changes
+relative to baseline, usability, status and loss of direct overlap. A
+simulation with no eligible omissions has no deletion rows. The planner
+checks that the baseline estimate and SE match the engine, applies the
+same step support policy, and checks two-way links for CML rater contrasts.
+Inspect \code{summary(x, type = "influence", tolerance = .30)} to include
+failed replications in the denominator. Cost increases with the number
+of persons omitted, contrasts on separate facets and replications.
+
 \code{contrast_intervals} retains every design/replication/contrast, truth,
 estimate, SE, limits, level, attempted/provided status, coverage and reason.
 The planner requires full step support for each interval. With an engine exporting
@@ -417,6 +435,14 @@ coverage and mean width are NA, while the all-planned rates are zero. MCSEs
 for these proportions use their respective Bernoulli denominators. Plug-in
 MCSE is zero at observed proportions zero or one, which does not establish
 certainty. WidthMCSE uses contributing replications and is NA for fewer than two.
+
+Pass \code{tolerance} to the contrast summary as a nonnegative half-width
+or a pair of lower and upper limits containing zero, in the requested scale.
+An eligible interval inside the closed band is equivalent; intervals strictly
+above or below prompt review. Intervals crossing a boundary, unavailable
+intervals and fixed contrasts count as hold in the all-planned denominator.
+The level is the one used when the intervals were computed. This summary
+also works on saved simulations when the fitting package is unavailable.
 }
 \section{Fair Average recovery}{
 With a reference plan, the true expected original-scale score is the weighted

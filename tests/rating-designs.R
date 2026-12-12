@@ -112,3 +112,55 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
   stopifnot(identical(coverage$MissingExpectedCells, 1L),
             identical(coverage$UnexpectedObservedCells, 0L))
 }
+
+if (requireNamespace("mfrmr", quietly = TRUE) &&
+    "classification_table" %in% getNamespaceExports("mfrmr") &&
+    "additional_plan" %in% names(formals(mfrmr::classification_table))) {
+  d <- mfrmr::load_mfrmr_data("example_core")
+  fit <- mfrmr::fit_mfrm(d, "Person", c("Rater", "Criterion"), "Score", method = "MML")
+  a <- unique(d[d$Rater == "R01", c("Rater", "Criterion")])
+  b <- transform(a, Rater = "R04")
+  x <- merge(data.frame(Person = 1:4), a)
+  full <- rbind(x, merge(data.frame(Person = 1:4), b))
+  half <- rbind(x, merge(data.frame(Person = 1:2), b))
+  plans <- compare_rating_designs(list(initial = x, all = full, half = half), network = FALSE)
+  th <- c(-1, 0, 1)
+  z <- summary(plans, type = "additional", reference = "initial", fit = fit,
+               theta = th, theta_weights = c(1, 2, 1))
+  expected <- mfrmr::classification_table(fit, a, theta = th, theta_weights = c(1, 2, 1),
+    additional_plan = b)$additional$marginal
+  stopifnot(identical(z$AdditionalPersons, c(4L, 2L)), all(z$AdditionalRatings == c(16, 8)),
+            all(abs(z$ErrorReduction - c(1, .5) * expected$ErrorReduction) < 1e-12),
+            all(abs(z$ExpectedChanges - c(4, 2) * expected$Changed) < 1e-12),
+            inherits(try(summary(plans, type = "additional", reference = "all", fit = fit,
+                         theta = th, theta_weights = rep(1, 3)), silent = TRUE), "try-error"))
+  stopifnot(!"SharedFraction" %in% names(z),
+    inherits(try(summary(plans, shared_fraction = .5), silent = TRUE), "try-error"))
+  paired <- function(...) summary(plans, type = "additional", reference = "initial",
+                                  fit = fit, theta_weights = "fitted", ...)
+  stopifnot(inherits(try(summary(plans, severity_shift = .1), silent = TRUE), "try-error"))
+  if ("severity_shift" %in% names(formals(mfrmr::classification_table))) {
+    h <- c(additional = -.8)
+    changed <- paired(severity_shift = h, shared_fraction = .5, theta = th)
+    check <- mfrmr::classification_table(fit, a, additional_plan = b, theta = th,
+        theta_weights = "fitted", severity_shift = h, shared_fraction = .5)$additional$marginal
+    stopifnot(all(changed$InitialSeverityShift == 0), all(changed$AdditionalSeverityShift == -.8),
+        all(abs(changed$ErrorReduction - c(1,.5)*check$ErrorReduction)<1e-12),
+        all(abs(changed$OverReduction - c(1,.5)*(check$OverBefore-check$OverAfter))<1e-12),
+        all(abs(changed$OverReduction + changed$UnderReduction - changed$ErrorReduction)<1e-12),
+        inherits(try(paired(severity_shift = c(foo = .1)), silent = TRUE), "try-error"))
+  } else {
+    stopifnot(inherits(try(paired(severity_shift = -.8), silent = TRUE), "try-error"))
+  }
+  if ("shared_fraction" %in% names(formals(mfrmr::classification_table))) {
+    s <- paired(shared_fraction = .5)
+    target <- mfrmr::classification_table(fit, a, additional_plan = b,
+        theta_weights = "fitted", shared_fraction = .5)$additional$marginal
+    stopifnot(all(s$SharedFraction == .5),
+      all(abs(s$ErrorReduction - c(1, .5) * target$ErrorReduction) < 1e-12),
+      all(abs(s$ExpectedNewErrors - c(4, 2) * target$Worsened) < 1e-12),
+      inherits(try(paired(shared_fraction = 2), silent = TRUE), "try-error"))
+  } else {
+    stopifnot(inherits(try(paired(shared_fraction = .5), silent = TRUE), "try-error"))
+  }
+}

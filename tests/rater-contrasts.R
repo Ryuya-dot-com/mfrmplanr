@@ -9,6 +9,15 @@ r <- data.frame(Design='d',Contrast='ab',Level=.95,Attempted=c(TRUE,TRUE,TRUE,FA
  Provided=c(TRUE,TRUE,FALSE,FALSE),Covered=c(TRUE,FALSE,NA,NA),Lower=c(0,1,NA,NA),Upper=c(1,3,NA,NA))
 s <- mfrmplanr:::summarize_rater_contrasts(r)
 stopifnot(s$Planned==4,s$Provided==2,s$ConditionalCoverage==.5,s$ProvidedAndCoveredRate==.25,s$MeanWidth==1.5)
+cases <- data.frame(Design = "d", Contrast = "gap", Level = .95, Attempted = TRUE,
+  Estimate = 0, SE = 1, Truth = 0, Covered = FALSE,
+  Provided = c(rep(TRUE, 6), FALSE, FALSE), Status = c(rep("provided", 6), "fixed_by_design", "provided"),
+  Lower = c(-.2, .4, .41, -.5, .6, .7, 0, 0), Upper = c(.4, .5, .5, -.3, NA, .1, 0, 0))
+saved <- structure(list(contrast_intervals = cases), class = "mfrmplanr_simulation")
+zones <- summary(saved, type = "contrasts", tolerance = c(-.2, .4))
+stopifnot(identical(unname(unlist(zones[c("Equivalent", "SignalPositive", "SignalNegative", "Hold")])),
+                    c(1L, 1L, 1L, 5L)), zones$HoldRate == 5/8, zones$Provided == 4, is.na(zones$Tolerance),
+          zones$ToleranceLower == -.2, zones$ToleranceUpper == .4)
 r$Provided<-FALSE;r$Covered<-NA;r$Lower<-r$Upper<-NA_real_
 s<-mfrmplanr:::summarize_rater_contrasts(r)
 stopifnot(is.na(s$ConditionalCoverage),s$ProvidedAndCoveredRate==0,is.na(s$MeanWidth))

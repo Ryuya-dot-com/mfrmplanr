@@ -265,7 +265,94 @@ compute_design_network_metrics <- function(cells, pairs, people, raters,
   list(fiedler_value = max(0, ev[2L]), panel_resistance = NULL)
 }
 
-summary.mfrmplanr_designs <- function(object, ...) object$overview
+summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additional"),
+                                      reference = NULL, fit = NULL, cut_scores = 0,
+                                      theta = NULL, theta_weights = NULL, shared_fraction = 0,
+                                      severity_shift = 0) {
+  type <- match.arg(type)
+  if (type == "overview") {
+    if (!missing(reference) || !missing(fit) || !missing(cut_scores) ||
+        !missing(theta) || !missing(theta_weights) || !missing(shared_fraction) || !missing(severity_shift))
+      stop("Use type = 'additional' for an additional-rating comparison.", call. = FALSE)
+    return(object$overview)
+  }
+  if (length(list(...))) stop("Unused additional-rating arguments.", call. = FALSE)
+  if (!requireNamespace("mfrmr", quietly = TRUE) ||
+      !"classification_table" %in% getNamespaceExports("mfrmr") ||
+      !"additional_plan" %in% names(formals(mfrmr::classification_table)))
+    stop("Install a version of mfrmr with classification_table(additional_plan = ...).", call. = FALSE)
+  designs <- object$designs
+  if (!is.character(reference) || length(reference) != 1L || !reference %in% names(designs) ||
+      length(designs) < 2L)
+    stop("Choose one named reference and at least one expanded design.", call. = FALSE)
+  fitted <- identical(theta_weights, "fitted")
+  if (is.null(fit) || is.null(theta_weights) || (is.null(theta) && !fitted))
+    stop("Supply a pilot fit and either theta with numeric theta_weights or theta_weights = 'fitted'.",
+         call. = FALSE)
+  # Omit optional arguments so mfrmr can choose its grid and older builds
+  # can still evaluate a user-supplied population under independence.
+  args <- list(fit = fit, cut_scores = cut_scores, theta_weights = theta_weights)
+  args$theta <- theta
+  if (fitted || !missing(shared_fraction)) {
+    if (!"shared_fraction" %in% names(formals(mfrmr::classification_table)))
+      stop("Install mfrmr with fitted weights and shared_fraction support.", call. = FALSE)
+    args <- c(args, list(shared_fraction = shared_fraction))
+  }
+  shifted <- !missing(severity_shift)
+  if (shifted) {
+    if (!"severity_shift" %in% names(formals(mfrmr::classification_table)))
+      stop("Install mfrmr with severity_shift support.", call. = FALSE)
+    args <- c(args, list(severity_shift = severity_shift))
+  }
+  ref <- designs[[reference]]
+  ids <- setdiff(unique(ref$Person), names(object$person_anchors))
+  if (!length(ids)) stop("No free persons in the reference design.", call. = FALSE)
+  others <- setdiff(names(designs), reference)
+  out <- do.call(rbind, lapply(others, function(name) {
+    d <- designs[[name]]
+    old <- utils::tail(duplicated(rbind(ref, d)), nrow(d))
+    if (!setequal(d$Person, ref$Person) || sum(old) != nrow(ref))
+      stop("Each expansion must keep the same people and all reference ratings.", call. = FALSE)
+    # Group identical assignments, including the split between old and added cells.
+    cells <- d[object$facets]
+    key <- do.call(paste, lapply(cells, function(x) match(x, unique(x))))
+    index <- split(seq_len(nrow(d)), factor(d$Person, levels = ids))
+    signature <- vapply(index, function(i) paste(sort(paste(old[i], key[i])), collapse = "|"), "")
+    groups <- split(seq_along(ids), signature)
+    counts <- c(Changed = 0, Corrected = 0, Worsened = 0)
+    if (shifted) counts <- c(counts, OverBefore = 0, UnderBefore = 0, OverAfter = 0, UnderAfter = 0)
+    targeted <- unavailable <- added <- 0L
+    for (group in groups) {
+      i <- index[[group[1L]]]
+      if (all(old[i])) next
+      n <- length(group)
+      targeted <- targeted + n
+      added <- added + n * sum(!old[i])
+      args$rating_plan <- cells[i[old[i]], , drop = FALSE]
+      args$additional_plan <- cells[i[!old[i]], , drop = FALSE]
+      forecast <- do.call(mfrmr::classification_table, args)$additional
+      result <- forecast$marginal
+      if (result$Status != "available") unavailable <- unavailable + n
+      else counts <- counts + n * unlist(result[names(counts)], use.names = FALSE)
+    }
+    if (!targeted) stop("Each expansion must add ratings for at least one free person.", call. = FALSE)
+    if (unavailable) counts[] <- NA_real_
+    row <- data.frame(Reference = reference, Design = name, Persons = length(ids),
+               AdditionalPersons = targeted, AdditionalRatings = added, Unavailable = unavailable,
+               ExpectedChanges = counts[1L], ExpectedCorrections = counts[2L],
+               ExpectedNewErrors = counts[3L], ErrorReduction = (counts[2L] - counts[3L])/length(ids),
+               row.names = NULL)
+    if (shifted) {
+      row$InitialSeverityShift <- forecast$severity_shift[["initial"]]
+      row$AdditionalSeverityShift <- forecast$severity_shift[["additional"]]
+      row$OverReduction <- (counts[["OverBefore"]] - counts[["OverAfter"]])/length(ids)
+      row$UnderReduction <- (counts[["UnderBefore"]] - counts[["UnderAfter"]])/length(ids)
+    }
+    row
+  }))
+  if (!missing(shared_fraction)) out$SharedFraction <- shared_fraction
+  out
+}
 
 print.mfrmplanr_designs <- function(x, ..., row.names = FALSE) {
   print(summary(x), row.names = row.names, ...)

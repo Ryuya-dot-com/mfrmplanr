@@ -137,10 +137,10 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
                                     criterion_difficulty = NULL, facet_effects = NULL,
                                     model = c("RSM", "PCM"), step_facet = NULL,
                                     rating_min = 0L,
-                                    type = c("information", "ccc"),
+                                    type = c("information", "ccc", "level_information"),
                                     theta_range = c(-4, 4), theta_points = 201L,
                                     palette = c("okabe_ito", "viridis", "monochrome"),
-                                    base_size = 11, interactive = FALSE, ...) {
+                                    base_size = 11, interactive = FALSE, ..., by = NULL) {
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
@@ -161,8 +161,11 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
   d <- comparison$designs[[design]]
   nonperson_facets <- setdiff(names(d), "Person")
 
-  built_theoretical <- is.null(fit)
-  if (built_theoretical) {
+  if (type == "level_information" && is.null(by))
+    stop("Supply a facet name in `by` for level information.", call. = FALSE)
+  if (!is.null(by) && !"by" %in% names(formals(mfrmr::compute_information)))
+    stop("Install a version of mfrmr supporting compute_information(by = ...).", call. = FALSE)
+  if (is.null(fit)) {
     if (is.null(thresholds) || is.null(rater_severity)) {
       stop("Supply either a fitted `fit` ('mfrm_fit') or planning `thresholds` and `rater_severity`.",
            call. = FALSE)
@@ -178,26 +181,19 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
       step_facet = step_facet,
       rating_min = rating_min
     )
-    info <- mfrmr::compute_information(
-      fit = fit,
-      theta_range = theta_range,
-      theta_points = theta_points,
-      exposure_basis = "per_person_average"
-    )
+    args <- list(exposure_basis = "per_person_average")
     basis_note <- paste("Design:", design, "(exact per-examinee average context exposure)")
   } else {
     # External pilot fit: evaluate on the first planned examinee's integer rating_plan
     p1 <- d$Person[1L]
     d_p1 <- d[d$Person == p1, nonperson_facets, drop = FALSE]
     rp <- stats::aggregate(list(Count = rep(1L, nrow(d_p1))), d_p1, sum)
-    info <- mfrmr::compute_information(
-      fit = fit,
-      theta_range = theta_range,
-      theta_points = theta_points,
-      rating_plan = rp
-    )
+    args <- list(rating_plan = rp)
     basis_note <- paste("Design:", design, "(examinee", p1, "assigned rating plan)")
   }
+  args$by <- by
+  info <- do.call(mfrmr::compute_information,
+                  c(list(fit = fit, theta_range = theta_range, theta_points = theta_points), args))
   p <- graphics::plot(info, type = type, palette = palette, base_size = base_size, ...) +
     ggplot2::theme_bw(base_size = base_size)
   notes <- c(basis_note, attr(p, "mfrm_notes"))
@@ -467,19 +463,24 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
     if (type == "wright") locations <- rbind(locations, fit$facets[c("Facet", "Level", "Estimate")])
     p <- ggplot2::ggplot(locations, ggplot2::aes(x = Facet, y = Estimate)) +
       ggplot2::geom_point(alpha = 0.55, colour = mfrmplanr_palette(1L, palette)) +
-      ggplot2::labs(x = NULL, y = "Location (logits)", title = "Random-testlet MML")
+      ggplot2::labs(x = NULL, y = "Location (logits)")
+    attr(p, "mfrm_notes") <- "Random-testlet MML"
   } else if (type == "dstudy_frontier") {
     dat <- fit$encoding$retained_data
     facets <- fit$encoding$base_facets
     wf <- mfrmr::mfrm_workflow(dat, person = "Person", facets = facets, score = "Score")
     wf <- mfrmr::step_mfrm_measure(wf, model = fit$model, method = fit$method)
     wf <- mfrmr::step_mfrm_gtheory(wf, d_study_grid = d_study_grid)
-    p <- graphics::plot(wf, type = "dstudy_frontier", palette = palette, base_size = base_size, ...)
+    args <- list(...)
+    if (is.null(args$draw)) args$draw <- FALSE
+    p <- do.call(graphics::plot, c(list(x = wf, type = type, palette = palette,
+                                      base_size = base_size), args))
   } else {
     p <- graphics::plot(fit, type = type, palette = palette, base_size = base_size,
                         interactive = FALSE, ...)
   }
   p <- p + ggplot2::theme_bw(base_size = base_size)
+  attr(p, "mfrmplanr_notes") <- attr(p, "mfrm_notes")
   if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
   p
 }

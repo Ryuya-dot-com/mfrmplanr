@@ -118,8 +118,10 @@ plot.mfrmplanr_designs <- function(x, y = NULL,
     } else {
       axes <- data.frame(Rater = factor(raters, levels = raters),
                          Other = factor(raters, levels = rev(raters)))
-      p <- p + ggplot2::geom_blank(data = axes) +
-        ggplot2::labs(caption = "No examinees are assigned to more than one rater.")
+      p <- p + ggplot2::geom_blank(data = axes)
+      note <- "No examinees are assigned to more than one rater."
+      message(note)
+      notes <- c(notes, note)
     }
     if (is.finite(b_pos)) {
       p <- p +
@@ -151,15 +153,7 @@ plot.mfrmplanr_designs <- function(x, y = NULL,
   if (type != "workload") p <- p + ggplot2::scale_y_discrete(drop = FALSE)
   attr(p, "mfrmplanr_notes") <- notes
   attr(p, "mfrm_notes") <- notes
-  if (isTRUE(interactive)) {
-    widget <- mfrmplanr_to_plotly(p)
-    if (type == "shared" && !nrow(counts)) {
-      widget <- plotly::add_annotations(widget, text = p$labels$caption,
-                                        x = 0.5, y = 0.5, xref = "paper", yref = "paper",
-                                        showarrow = FALSE, inherit = FALSE)
-    }
-    return(widget)
-  }
+  if (isTRUE(interactive)) return(mfrmplanr_to_plotly(p))
   p
 }
 utils::globalVariables(c("Rater", "Person", "Rubric", "Role", "Other", "Shared", "Essays"))

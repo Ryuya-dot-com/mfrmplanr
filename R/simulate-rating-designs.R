@@ -20,7 +20,9 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
                                     se_type = c("model", "sandwich", "cluster_adjusted"),
                                     halo_remedy = c("none", "bundle_sum", "testlet_mml"),
                                     testlet_facets = NULL,
-                                    screen_top_k = NULL) {
+                                    screen_top_k = NULL,
+                                    leave_one_out = c("none", "shared", "person")) {
+  leave_one_out <- match.arg(leave_one_out)
   residual_pca <- match.arg(residual_pca)
   se_type <- match.arg(se_type)
   halo_remedy <- match.arg(halo_remedy)
@@ -326,6 +328,16 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   rater_contrasts <- validate_rater_contrasts(rater_contrasts, designs)
   criterion_contrasts <- validate_rater_contrasts(criterion_contrasts, designs, "Criterion")
   contrasts <- c(rater_contrasts, criterion_contrasts)
+  if (leave_one_out != "none") {
+    if (!length(contrasts))
+      stop("Specify rater_contrasts or criterion_contrasts for leave_one_out.", call. = FALSE)
+    if (!all(methods %in% c("CML","JML","MML")) || se_type != "model" || halo_remedy != "none")
+      stop("Deletion checks require ordinary CML, JML or MML, model SEs and halo_remedy = 'none'.", call. = FALSE)
+    if (!requireNamespace("mfrmr", quietly = TRUE) ||
+        !"mfrm_contrasts" %in% getNamespaceExports("mfrmr") ||
+        !"leave_one_out" %in% names(formals(getExportedValue("mfrmr","mfrm_contrasts"))))
+      stop("Install an mfrmr build with leave_one_out support in mfrm_contrasts().", call. = FALSE)
+  }
   if (anyDuplicated(names(contrasts))) stop("Give every contrast a distinct name across facets.", call. = FALSE)
   contrast_facets <- stats::setNames(c(rep("Rater", length(rater_contrasts)),
                                       rep("Criterion", length(criterion_contrasts))), names(contrasts))
@@ -835,7 +847,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       overview_comp = overview$Components[j],
       is_linked_plan = !disconn[j],
       audit_contrasts = audit_contrasts,
-      has_jml_contrasts = !is.null(jml_contrasts),
+      has_jml_contrasts = !is.null(jml_contrasts), leave_one_out = leave_one_out,
       rater_panel = rater_panel, rater_severity = rater_severity,
       ability_mean_vec = ability_mean_vec, ability_sd = ability_sd,
       all_complete = all_complete,
@@ -929,6 +941,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
 
     list(
       metrics = fast_rbind_dfs(lapply(chunk_outs, `[[`, "results")),
+      influence = if (leave_one_out != "none") fast_rbind_dfs(lapply(chunk_outs, `[[`, "influence")) else NULL,
       intervals = if (!is.null(intervals)) fast_rbind_dfs(lapply(chunk_outs, `[[`, "intervals")) else NULL,
       scores = if (keep_scores) fast_rbind_dfs(lapply(chunk_outs, `[[`, "scores")) else NULL,
       diagnostics = if (keep_diagnostics) unlist(lapply(chunk_outs, `[[`, "diagnostics"), recursive = FALSE) else NULL,
@@ -950,6 +963,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   score_results <- fast_rbind_dfs(lapply(runs, `[[`, "scores"))
   contrast_intervals <- fast_rbind_dfs(lapply(runs, `[[`, "intervals"))
   bias_results <- fast_rbind_dfs(lapply(runs, `[[`, "bias"))
+  if (leave_one_out != "none")
+    influence <- fast_rbind_dfs(lapply(runs, `[[`, "influence"))
   runs <- lapply(runs, `[[`, "metrics")
   summaries <- fast_rbind_dfs(lapply(runs, summarize_rating_simulation))
   if (multi_method) {
@@ -1030,6 +1045,11 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     output$analytical_screen <- analytical_screen
   }
   output$specification <- simulation_specification(output$settings, comparison_out$designs)
+  if (leave_one_out != "none") {
+    output$settings$leave_one_out <- leave_one_out
+    output$specification$evaluation$leave_one_out <- leave_one_out
+    output$influence <- influence
+  }
   if (!is.null(jml_contrasts))
     output$specification$evaluation$jml_contrast_gate <- "target_specific_JML_and_full_step_support"
   if (!is.null(bias_target)) output$specification$evaluation$bias_target <- bias_target
@@ -1567,6 +1587,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   sc_list <- if (!is.null(payload$scores)) as.list(payload$scores) else NULL
   bias_list <- if (!is.null(payload$bias)) as.list(payload$bias) else NULL
   diag_list <- if (ctx$keep_diagnostics) vector("list", nb) else NULL
+  check_influence <- !is.null(ctx$leave_one_out) && ctx$leave_one_out != "none"
+  if (check_influence) deletion_rows <- vector("list", nb)
 
   free_person <- !ctx$design_people %in% names(ctx$person_anchors)
   all_p_obs <- rep.int(TRUE, n_dp)
@@ -1832,6 +1854,11 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       }
     }
 
+    if (check_influence) {
+      baseline <- list2DF(lapply(ci_list, function(x) x[indices_ci]))
+      deletion_rows[[b]] <- contrast_deletions(fit, ctx, baseline)
+    }
+
     fair <- NULL
     if (!is.null(ctx$reference_plan)) {
       res_list$FairStatus[b] <- gate
@@ -1974,6 +2001,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   list(
     results = list2DF(res_list),
     intervals = if (!is.null(ci_list)) list2DF(ci_list) else NULL,
+    influence = if (check_influence) fast_rbind_dfs(deletion_rows) else NULL,
     scores = if (!is.null(sc_list)) list2DF(sc_list) else NULL,
     diagnostics = diag_list,
     bias = if (!is.null(bias_list)) list2DF(bias_list) else NULL

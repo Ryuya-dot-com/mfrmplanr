@@ -23,6 +23,19 @@ if (requireNamespace("ggplot2", quietly = TRUE) &&
   stopifnot(inherits(p_info, "ggplot"), inherits(p_ccc, "ggplot"))
   ggplot2::ggplot_build(p_info)
   ggplot2::ggplot_build(p_ccc)
+  if ("by" %in% names(formals(mfrmr::compute_information))) {
+    by_level <- function(type) plot_design_information(
+      grid, thresholds = c(-1, 0, 1), rater_severity = c(r1 = -.4, r2 = -.1, r3 = .1, r4 = .4),
+      criterion_difficulty = c(A = -.2, B = .2), type = type, by = "Rater")
+    panel <- by_level("level_information")
+    curves <- by_level("ccc")
+    stopifnot(length(unique(panel$data$Level)) == 4L,
+              abs(sum(panel$data$Count[panel$data$Theta == 0]) - 4) < 1e-10,
+              isTRUE(all.equal(unname(tapply(panel$data$Information, panel$data$Theta, sum)[101L]),
+                               p_info$data$Value[101L])),
+              length(unique(curves$data$Level)) == 4L,
+              nrow(ggplot2::ggplot_build(panel)$layout$layout) == 4L)
+  }
 
   # 2. Multi-method simulation plots + representative fit mfrmr wrappers
   sim <- simulate_rating_designs(
@@ -40,9 +53,14 @@ if (requireNamespace("ggplot2", quietly = TRUE) &&
 
   fit1 <- fit_design_replicate(sim, replicate = 1L)
   stopifnot(inherits(fit1, "mfrm_fit"))
+  if ("by" %in% names(formals(mfrmr::compute_information))) {
+    pilot <- plot_design_information(grid, fit = fit1, by = "Rater", type = "level_information")
+    stopifnot(length(unique(pilot$data$Level)) == 2L, all(pilot$data$Count == 2))
+  }
   for (tp in c("wright", "raters", "steps", "dstudy_frontier")) {
     pw <- plot_representative_fit(sim, replicate = 1L, type = tp, palette = "monochrome")
-    stopifnot(inherits(pw, "ggplot"))
+    stopifnot(inherits(pw, "ggplot"), is.null(pw$labels$title), is.null(pw$labels$subtitle),
+              is.null(pw$labels$caption), identical(attr(pw, "mfrmplanr_notes"), attr(pw, "mfrm_notes")))
     ggplot2::ggplot_build(pw)
   }
 

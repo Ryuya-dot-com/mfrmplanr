@@ -71,7 +71,11 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
   pr <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r)
   stopifnot(inherits(pg, "ggplot"), inherits(pr, "ggplot"))
   for (p in list(pg, pr)) {
-    stopifnot(is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption))
+    edited <- p + ggplot2::labs(colour = "Node group")
+    stopifnot(is.null(p$labels$title), is.null(p$labels$subtitle), is.null(p$labels$caption),
+              is.null(p$labels$colour), identical(edited$labels$colour, "Node group"),
+              inherits(edited$scales$get_scales("colour")$name, "waiver"),
+              identical(attr(edited, "mfrmplanr_notes"), attr(p, "mfrmplanr_notes")))
   }
   notes <- attr(pr, "mfrmplanr_notes")
   stopifnot(any(grepl("Criterion", attr(pg, "mfrmplanr_notes"))),

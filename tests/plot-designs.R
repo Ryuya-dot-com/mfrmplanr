@@ -25,15 +25,20 @@ if (requireNamespace('ggplot2', quietly=TRUE)) {
   for (comparison in list(single, disjoint)) {
     ids <- unique(comparison$designs[[1L]]$Rater)
     empty <- plot(comparison, type="shared")
+    notes <- attr(empty, "mfrmplanr_notes")
+    stopifnot(is.null(empty$labels$title), is.null(empty$labels$subtitle), is.null(empty$labels$caption),
+              "No examinees are assigned to more than one rater." %in% notes)
     local <- empty + ggplot2::labs(x="Scorer", y="Second scorer", caption="No common scripts")
     panel <- ggplot2::ggplot_build(local)$layout$panel_params[[1L]]
     stopifnot(nrow(local$data)==0L, identical(panel$x$get_labels(),ids),
               identical(panel$y$get_labels(),rev(ids)), identical(local$labels$caption,"No common scripts"))
     if (requireNamespace("plotly",quietly=TRUE)) {
-      widget <- plotly::plotly_build(plot(comparison,type="shared",interactive=TRUE))
+      w <- plot(comparison,type="shared",interactive=TRUE)
+      stopifnot(identical(attr(w,"mfrmplanr_notes"),notes), is.null(w$append))
+      widget <- plotly::plotly_build(w)
       stopifnot(identical(as.character(widget$x$layout$xaxis$ticktext),ids),
                 identical(as.character(widget$x$layout$yaxis$ticktext),rev(ids)),
-                any(vapply(widget$x$layout$annotations, function(a) identical(a$text,empty$labels$caption), TRUE)))
+                !length(widget$x$layout$annotations))
     }
   }
   stopifnot(disjoint$audits$two$benchmarks$contrasts$GraphEstimable)

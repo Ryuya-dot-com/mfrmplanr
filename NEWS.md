@@ -1,3 +1,44 @@
+# mfrmplanr 0.3.0.9005
+
+* For additional ratings, `summary()` accepts `severity_shift` with a
+  compatible mfrmr build. Compare stricter or more lenient operational
+  ratings under the same pilot scoring rules, with separate reductions
+  in overclassification and underclassification.
+
+* With a compatible mfrmr build, existing additional-rating comparisons
+  accept `theta_weights = "fitted"` to use the pilot MML population and
+  `shared_fraction` to vary dependence between the initial and additional
+  totals. An explicit fraction is recorded in the result.
+
+* Shared-examinee plots with no overlap and representative testlet plots
+  now follow the same default as other figures. Titles, subtitles and
+  captions are optional. Use `ggplot2::labs()` to supply your own text
+  and `attr(p, "mfrmplanr_notes")` to inspect the notes. A message
+  explains when no two raters share an examinee. Network legends now
+  accept a heading via `p + ggplot2::labs(colour = "Node group")`.
+
+* With a compatible mfrmr build, `summary(plans, type = "additional")`
+  forecasts how many decisions would change, improve or worsen if
+  specified ratings were added to an existing plan. It accounts for
+  different assignments across examinees and excludes benchmark scripts.
+
+* With a compatible mfrmr build, `plot_design_information()` accepts
+  `by = "Rater"` or another planned facet to display information
+  contributions or category probabilities by level.
+
+* With a compatible mfrmr build, `simulate_rating_designs()` can now omit
+  each shared person or each observed person in turn. Use
+  `summary(sim, type = "influence", tolerance = .30)` to distinguish changed
+  decisions, stable decisions, persistent holds and unresolved checks.
+
+* The contrast summary, plot and ADEMP report accept asymmetric practical
+  tolerances. They classify supplied intervals with the mfrmr decision rule
+  and retain fixed, unavailable or invalid intervals in the hold count.
+
+* `audit_change_design()` checks whether individual changes, group means
+  and differences in change are identified before scoring. Row selections
+  allow dropout scenarios while preserving the planned contrasts.
+
 # mfrmplanr 0.3.0.9004
 
 * Fixed-script simulations and contrast-specific JML checks also work with the
