@@ -52,6 +52,31 @@ remotes::install_github("Ryuya-dot-com/mfrmr@development/0.4.0-fixed-abilities",
 remotes::install_github("Ryuya-dot-com/mfrmplanr@development/benchmark-planning", upgrade = "never")
 ```
 
+### How many scripts must the second rater read?
+
+In this development example, all three alternatives add 100 ratings.
+Only two fit a second rater's limit of 60 scripts. Run the audit without
+a pilot to see which constraints are violated.
+
+```r
+library(mfrmplanr)
+criteria <- c("Content", "Accuracy", "Language", "Organization")
+initial <- expand.grid(Person = 1:100, Rater = "R01", Criterion = criteria)
+extend <- function(n, k) rbind(initial, expand.grid(
+  Person = seq_len(n), Rater = "R04", Criterion = criteria[seq_len(k)]))
+offers <- compare_rating_designs(list(initial = initial, one = extend(100, 1),
+  two = extend(50, 2), four = extend(25, 4)), budget = 500)
+audit <- summary(offers, type = "budget", reference = "initial",
+                 rater_capacity = c(R04 = 60), required_criteria = "Content")
+audit[c("Design", "Feasible", "Reason", "AddedRatings", "AddedReadings")]
+```
+
+To count separate scripts for each task, include a Task column and set
+`script_facets = "Task"`. When a compatible mfrmr pilot is available,
+pass `fit`, `theta` and `theta_weights` to the budget summary. Read the
+predicted gains alongside `Feasible`. A higher net reduction may come
+with more errors in one direction.
+
 ### Which additional rater reduces classification errors more?
 
 This development example requires an mfrmr build with `additional_plan`,

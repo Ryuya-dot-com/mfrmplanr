@@ -16,10 +16,13 @@ compare_rating_designs(designs, budget = NULL,
                        rater_contrasts = NULL)
 
 \method{summary}{mfrmplanr_designs}(object, ...,
-    type = c("overview", "additional"), reference = NULL,
+    type = c("overview", "additional", "budget"), reference = NULL,
     fit = NULL, cut_scores = 0, theta = NULL, theta_weights = NULL,
     shared_fraction = 0, severity_shift = 0, pair = NULL,
-    calibration_reps = 0L, calibration_seed = NULL)
+    calibration_reps = 0L, calibration_seed = NULL,
+    rater_capacity = NULL, allowed_raters = NULL,
+    required_criteria = NULL, script_facets = NULL,
+    min_shared = 0L, require_connected = FALSE)
 
 \method{print}{mfrmplanr_designs}(x, ..., row.names = FALSE)
 }
@@ -43,9 +46,10 @@ compare_rating_designs(designs, budget = NULL,
   Simulation inherits these targets. For a benchmark audit, panel labels alone
   request pairwise differences between equally weighted panel means. When all
   candidates contain the same raters, simulation inherits these panel targets.}
-  \item{type}{The usual assignment overview, or \code{"additional"}
-  to compare plans retaining the reference ratings and adding new cells.}
-  \item{reference}{Name of the initial design for additional ratings.}
+  \item{type}{The usual assignment overview, \code{"additional"} for
+  gains from adding ratings, or \code{"budget"} for workload and
+  feasibility with optional point forecasts.}
+  \item{reference}{Initial design name for additional ratings or a budget audit.}
   \item{fit}{A common, calibrated RSM or PCM pilot fit with all planned
   facet levels. Requires a version of \pkg{mfrmr} whose
   \code{classification_table()} accepts \code{additional_plan}.}
@@ -76,6 +80,23 @@ compare_rating_designs(designs, budget = NULL,
   draws. A supplied seed preserves the caller's random state. With
   resampling and no seed, one seed is drawn and returned for replay.
   Box-Muller normal generation is unsupported for replay.}
+  \item{rater_capacity}{For a budget audit, nonnegative whole numbers
+  named by rater ID. Each limits that rater's total distinct scripts.
+  Omitted raters have no individual cap. The original
+  \code{max_essays_per_rater} still limits distinct people per rater.}
+  \item{allowed_raters}{For a budget audit, a logical matrix with one
+  named row per person and one named column per rater across all plans.
+  A false entry prohibits the pair, including in the initial plan.}
+  \item{required_criteria}{Criterion IDs required for every observed
+  combination of person, rater and other context facets in each complete
+  candidate, including retained ratings. Optional for budget audits.}
+  \item{script_facets}{Context columns other than Criterion identifying
+  distinct scripts within each person for the budget audit, for example
+  \code{"Task"}. The default counts one script per person.}
+  \item{min_shared}{Minimum number of scripts assigned to two or more
+  distinct raters in each budget candidate.}
+  \item{require_connected}{Require a connected person--rater graph for
+  budget feasibility? This graph links raters via people across tasks.}
   \item{object, x}{Result of \code{compare_rating_designs()}.}
   \item{...}{Arguments passed to data-frame printing by \code{print()}.}
   \item{row.names}{Whether to print row names.}
@@ -83,6 +104,24 @@ compare_rating_designs(designs, budget = NULL,
 \value{
   An object of class \code{mfrmplanr_designs} containing \code{overview},
   \code{designs}, \code{audits}, and declared facet names.
+  With \code{type = "budget"}, the summary returns one row per design,
+  including the reference. \code{Feasible} and \code{Reason} report
+  all specified constraints. \code{TotalRatings} and \code{AddedRatings}
+  count rating cells. \code{TotalReadings} and \code{AddedReadings}
+  count distinct script--rater assignments and their increase. Both
+  measures include fixed benchmarks. The table includes peak workload,
+  shared scripts, components, forbidden pairs, missing required cells
+  and counts of free people and those receiving additional ratings.
+
+  A budget audit with a pilot fit adds expected corrections and new
+  errors, overall and directional reductions, and
+  \code{FewerErrorsPer100Ratings}, equal to 100 times the net number of
+  expected corrections divided by all added ratings. This efficiency
+  is missing at zero added cost. With one cut, \code{OverReduction} and
+  \code{UnderReduction} measure reductions in false passes and false
+  failures as proportions of all free people. Multiply by \code{Persons}
+  for expected counts.
+
   With \code{type = "additional"}, the summary returns the number of free
   people, those receiving extra ratings, additional rating cells, people
   with unavailable comparisons and expected counts of changes, corrected
@@ -123,6 +162,22 @@ compare_rating_designs(designs, budget = NULL,
   in each denominator. These frequencies do not give posterior probabilities.
 }
 \details{
+For a budget audit, candidates must retain the reference people and
+ratings. The original \code{budget} caps total rating cells including
+the initial plan. Adding a criterion to an existing script--rater
+assignment increases the cell count without increasing the reading
+count. These counts do not specify time or money. Use a common unit of
+work when comparing efficiency. The reference is flagged by
+\code{IsReference}. A plan adding only benchmark ratings has zero gain.
+
+Without a fit the budget audit runs independently of \pkg{mfrmr}.
+With a fit, provide the same population inputs as for additional ratings
+and use an engine supporting \code{severity_shift} for directional results.
+Predictions include infeasible candidates to show the cost of a constraint.
+Check feasibility and prediction availability separately. The table
+does not select a winner. For paired refits, specify a pair in an
+additional-rating summary.
+
 For \code{type = "additional"}, all evaluated designs must contain the same people,
 and each alternative must retain every reference rating and add at least
 one rating for a free person. Fixed benchmark scripts are excluded.
@@ -187,6 +242,14 @@ comparison <- compare_rating_designs(list(linked = linked, split = split),
                                      budget = 8, max_essays_per_rater = 2)
 summary(comparison)
 
+initial <- expand.grid(Person = 1:4, Rater = "r1", Criterion = c("A", "B"))
+more <- transform(initial, Rater = "r2")
+offers <- compare_rating_designs(list(
+  initial = initial, one = rbind(initial, subset(more, Criterion == "A")),
+  two = rbind(initial, subset(more, Person <= 2))), budget = 12)
+summary(offers, type = "budget", reference = "initial",
+        rater_capacity = c(r2 = 2), required_criteria = "A")
+
 if (requireNamespace("mfrmr", quietly = TRUE) &&
     "classification_table" \%in\% getNamespaceExports("mfrmr") &&
     "additional_plan" \%in\% names(formals(mfrmr::classification_table))) {
@@ -218,7 +281,7 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
     summary(candidates, type = "additional", reference = "first", fit = pilot,
             theta_weights = "fitted", shared_fraction = 0.5)
   if ("severity_shift" \%in\% names(formals(mfrmr::classification_table)))
-    summary(candidates, type = "additional", reference = "first", fit = pilot,
+    summary(candidates, type = "budget", reference = "first", fit = pilot,
             theta_weights = "fitted", severity_shift = c(additional = -0.4))
 }
 comparison$audits$split$raters

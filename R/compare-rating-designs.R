@@ -265,12 +265,20 @@ compute_design_network_metrics <- function(cells, pairs, people, raters,
   list(fiedler_value = max(0, ev[2L]), panel_resistance = NULL)
 }
 
-summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additional"),
+summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additional", "budget"),
                                       reference = NULL, fit = NULL, cut_scores = 0,
                                       theta = NULL, theta_weights = NULL, shared_fraction = 0,
                                       severity_shift = 0, pair = NULL,
-                                      calibration_reps = 0L, calibration_seed = NULL) {
+                                      calibration_reps = 0L, calibration_seed = NULL,
+                                      rater_capacity = NULL, allowed_raters = NULL,
+                                      required_criteria = NULL, script_facets = NULL,
+                                      min_shared = 0L, require_connected = FALSE) {
   type <- match.arg(type)
+  budget <- type == "budget"
+  if (!budget && (!missing(rater_capacity) || !missing(allowed_raters) ||
+                  !missing(required_criteria) || !missing(script_facets) ||
+                  !missing(min_shared) || !missing(require_connected)))
+    stop("Use type = 'budget' for assignment constraints.", call. = FALSE)
   if (type == "overview") {
     if (!missing(reference) || !missing(fit) || !missing(cut_scores) ||
         !missing(theta) || !missing(theta_weights) || !missing(shared_fraction) || !missing(severity_shift) ||
@@ -278,7 +286,19 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
       stop("Use type = 'additional' for an additional-rating comparison.", call. = FALSE)
     return(object$overview)
   }
-  if (length(list(...))) stop("Unused additional-rating arguments.", call. = FALSE)
+  if (length(list(...))) stop("Unused rating-design arguments.", call. = FALSE)
+  if (budget) {
+    if (!is.null(pair) || !missing(calibration_reps) || !missing(calibration_seed))
+      stop("Use type = 'additional' for a preselected pair or calibration refits.", call. = FALSE)
+    costs <- rating_budget(object, reference, rater_capacity, allowed_raters,
+                           required_criteria, script_facets, min_shared, require_connected)
+    if (is.null(fit)) {
+      if (!missing(cut_scores) || !missing(theta) || !missing(theta_weights) ||
+          !missing(shared_fraction) || !missing(severity_shift))
+        stop("Supply a pilot fit for budget forecasts.", call. = FALSE)
+      return(costs)
+    }
+  }
   if (!requireNamespace("mfrmr", quietly = TRUE) ||
       !"classification_table" %in% getNamespaceExports("mfrmr") ||
       !"additional_plan" %in% names(formals(mfrmr::classification_table)))
@@ -300,7 +320,7 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
       stop("Install mfrmr with fitted weights and shared_fraction support.", call. = FALSE)
     args <- c(args, list(shared_fraction = shared_fraction))
   }
-  shifted <- !missing(severity_shift)
+  shifted <- budget || !missing(severity_shift)
   if (shifted) {
     if (!"severity_shift" %in% names(formals(mfrmr::classification_table)))
       stop("Install mfrmr with severity_shift support.", call. = FALSE)
@@ -310,6 +330,10 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
   ids <- setdiff(unique(ref$Person), names(object$person_anchors))
   if (!length(ids)) stop("No free persons in the reference design.", call. = FALSE)
   others <- setdiff(names(designs), reference)
+  if (budget) {
+    others <- costs$Design[costs$AdditionalPersons > 0L]
+    if (!length(others)) return(budget_predictions(costs, NULL))
+  }
   if (!is.null(pair)) {
     if (!is.character(pair) || !is.null(dim(pair)) || length(pair) != 2L || !all(pair %in% others))
       stop("Supply two expanded design names in `pair`, first minus second.", call. = FALSE)
@@ -397,6 +421,7 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
     list(row = row, draws = draws)
   })
   out <- do.call(rbind, lapply(evaluated, "[[", "row"))
+  if (budget) return(budget_predictions(costs, out))
   if (!missing(shared_fraction)) out$SharedFraction <- shared_fraction
   if (!detailed) return(out)
   contrast <- paired <- replicates <- NULL

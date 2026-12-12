@@ -1,3 +1,11 @@
+# mfrmplanr 0.3.0.9007
+
+* Use `summary(plans, type = "budget", reference = "initial")` to
+  compare total and additional ratings and script readings. Check
+  individual rater capacities, prohibited assignments, required criteria,
+  shared scripts and connectivity together. A compatible pilot fit adds
+  expected reductions by error direction and per 100 added ratings.
+
 # mfrmplanr 0.3.0.9006
 
 * Use `pair = c("A", "B")` in an additional-rating summary to compare
