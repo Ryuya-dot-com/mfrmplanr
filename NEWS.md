@@ -1,3 +1,10 @@
+# mfrmplanr 0.3.0.9010
+
+* `audit_group_overlap()` compares the complete rating plans of two
+  groups, counts distinct people and planned ratings for each rater,
+  and reports how many people each pair of raters shares by group.
+  It uses the roster and assignments alone.
+
 # mfrmplanr 0.3.0.9009
 
 * `evaluate_rating_choices()` measures how many errors a selection rule

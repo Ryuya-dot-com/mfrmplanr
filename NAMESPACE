@@ -1,6 +1,7 @@
 export(as_bnlearn)
 export(audit_scoring_progress)
 export(audit_change_design)
+export(audit_group_overlap)
 export(bn_generating_model)
 export(bn_operational_risk)
 export(compare_rating_designs)

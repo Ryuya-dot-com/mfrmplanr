@@ -19,6 +19,28 @@ Many-Facet Rasch Model (MFRM) scenario.
 
 *(For binary 0/1 participant-by-item GLMM sample-size planning without rater facets, see `glmmplanr`.)*
 
+### Do the groups share the same rating plans?
+
+In the development version, keep group membership in a separate roster.
+The example below omits one criterion for one rater in group B.
+
+```r
+roster <- data.frame(Person = 1:4, Group = c("A", "A", "B", "B"))
+cells <- expand.grid(Person = 1:4, Rater = c("R1", "R2"),
+                     Criterion = c("Content", "Style"))
+gap <- with(cells, Person > 2 & Rater == "R1" & Criterion == "Style")
+plans <- compare_rating_designs(list(partial = cells[!gap, ], full = cells))
+audit <- audit_group_overlap(plans, roster, reference = "A", focal = "B")
+audit$by_rater
+audit$shared
+```
+
+Both raters share two people in each group under both designs. In the
+partial design no one has the same complete plan as a person in the other
+group, even for R2. In the full design everyone has a counterpart. For
+Mantel-Haenszel comparisons, check the realized plans, totals and score
+variation after scoring. Assignments alone cannot establish test availability.
+
 ### Planning with calibrated scripts
 
 If each panel rates different scripts, externally calibrated scripts on a
