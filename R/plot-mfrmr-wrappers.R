@@ -388,7 +388,9 @@ fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
     args <- list(person = "Person", testlet = st$testlet_facets, facets = all_nonperson_facets,
                  score = "Score", model = st$model, step_facet = st$step_facet,
                  rating_min = rating_min, rating_max = rating_max, anchors = anc_df,
-                 fixed_population_mean = tst$mean, fixed_person_variance = tst$var, verify_quadrature = FALSE)
+                 fixed_population_mean = tst$mean, fixed_person_variance = tst$var,
+                 # Older simulation objects deliberately skipped the check.
+                 verify_quadrature = isTRUE(st$verify_quadrature))
     fit_batch <- function(cols) {
       fits <- do.call(getExportedValue("mfrmr", "mfrm_testlet_batch_fit"),
                       c(list(data = d, score_matrix = scores[, cols, drop = FALSE]), args))

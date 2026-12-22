@@ -1,5 +1,10 @@
 # mfrmplanr 0.3.0.9010
 
+* New random-testlet simulations verify quadrature in both batch and
+  individual fits. This can increase runtime. Representative refits use
+  the saved setting. Earlier simulations retain their original unchecked
+  setting and require a new run to obtain checked results.
+
 * `audit_group_overlap()` compares the complete rating plans of two
   groups, counts distinct people and planned ratings for each rater,
   and reports how many people each pair of raters shares by group.

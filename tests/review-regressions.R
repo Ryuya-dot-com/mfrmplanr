@@ -108,7 +108,15 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
     if (remedy == "bundle_sum") {
       stopifnot(nrow(fit$encoding$retained_data) < 160L)
     } else {
-      stopifnot(inherits(fit,"mfrm_testlet"), abs(fit$testlet_variance[1L]-sim$replicates$TestletVariance1)<1e-6)
+      stopifnot(inherits(fit,"mfrm_testlet"), abs(fit$testlet_variance[1L]-sim$replicates$TestletVariance1)<1e-6,
+                isTRUE(sim$settings$verify_quadrature), isTRUE(sim$replicates$QuadratureVerified),
+                isTRUE(sim$replicates$QuadratureStable), isTRUE(fit$checks$QuadratureVerified),
+                nrow(people) == 40L, all(is.finite(people$Estimate)))
+      old <- sim
+      old$settings$verify_quadrature <- NULL
+      replay <- fit_design_replicate(old)
+      stopifnot(!isTRUE(replay$checks$QuadratureVerified),
+                "quadrature_not_verified" %in% replay$readiness$reason_codes)
       if (requireNamespace("ggplot2", quietly=TRUE)) {
         p <- plot_representative_fit(fit, type="wright")
         stopifnot(inherits(p,"ggplot"), nrow(p$data)==nrow(fit$person)+nrow(fit$facets),
@@ -123,7 +131,8 @@ if (requireNamespace("mfrmr", quietly = TRUE) && utils::packageVersion("mfrmr") 
   legacy$replicates$TestletBatchStart <- NULL
   for (saved in list(sim_batch, legacy)) {
     fit <- fit_design_replicate(saved, replicate=3L)
-    stopifnot(abs(fit$testlet_variance[[1L]] - saved$replicates$TestletVariance1[3L]) < 1e-8)
+    stopifnot(abs(fit$testlet_variance[[1L]] - saved$replicates$TestletVariance1[3L]) < 1e-8,
+              isTRUE(fit$checks$QuadratureVerified), all(saved$replicates$QuadratureVerified))
   }
   sim <- do.call(simulate_rating_designs,c(pars,list(se_type="sandwich")))
   stopifnot(grepl("sandwich_covariance",format_ademp_report(sim),fixed=TRUE))

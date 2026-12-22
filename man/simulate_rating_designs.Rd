@@ -216,6 +216,11 @@ abilities. Use the assignment audit and direct simulation with fixed scripts.
   unattempted or failed fits. Estimating a population can itself be unstable
   near zero variance or with little information; it does not guarantee readiness.
 
+  New testlet MML runs request quadrature verification. The replicate
+  columns \code{QuadratureVerified} and \code{QuadratureStable} record the
+  engine checks. Representative refits use the saved setting and preserve
+  the unchecked setting of earlier runs. Re-run the simulation to obtain
+  checked results. This may increase runtime.
   MML uses the engine's default quadrature. This function does not independently
   verify stability across quadrature settings; engine readiness alone does not
   establish integration accuracy or nominal interval coverage. Restricting models

@@ -667,7 +667,10 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       PersonR2 = NA_real_, PartialPersonR2 = NA_real_, ScaleRatio = NA_real_,
       stringsAsFactors = FALSE
     )
-    if (halo_remedy == "testlet_mml") results$TestletBatchStart <- NA_integer_
+    if (halo_remedy == "testlet_mml") {
+      results$TestletBatchStart <- NA_integer_
+      results$QuadratureVerified <- results$QuadratureStable <- NA
+    }
     if (multi_method) {
       results$BaseDesign <- tk$base_name
       results$Estimator <- method_i
@@ -1010,6 +1013,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     bn_model = bn_model, bn_risk = bn_risk,
     rater_panel = rater_panel, rater_mean = rater_mean_gen, rater_sd = rater_sd_gen,
     se_type = se_type, halo_remedy = halo_remedy,
+    verify_quadrature = if (halo_remedy == "testlet_mml") TRUE,
     testlet_facets = resolved_testlet_facets, screen_top_k = screen_top_k
   )
 
@@ -1424,7 +1428,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
           anchors = anchors_arg,
           fixed_population_mean = ctx$testlet_pop$mean,
           fixed_person_variance = ctx$testlet_pop$var,
-          verify_quadrature = FALSE
+          verify_quadrature = TRUE
         ))
       }
       lapply(data_arg, function(d_i) {
@@ -1437,7 +1441,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
             anchors = anchors_arg,
             fixed_population_mean = ctx$testlet_pop$mean,
             fixed_person_variance = ctx$testlet_pop$var,
-            verify_quadrature = FALSE
+            verify_quadrature = TRUE
           ),
           error = identity
         )
@@ -1715,6 +1719,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     }
     is_tst_fit <- inherits(fit, "mfrm_testlet")
     if (is_tst_fit) {
+      res_list$QuadratureVerified[b] <- fit$checks$QuadratureVerified
+      res_list$QuadratureStable[b] <- fit$checks$QuadratureStable
       res_list$PopulationMean[b] <- fit$population_mean
       res_list$PopulationSD[b] <- sqrt(max(0, fit$person_variance))
       res_list$TestletVariance1[b] <- fit$testlet_variance[[1L]]
