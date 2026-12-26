@@ -61,10 +61,10 @@ simulation_diagnostics <- function(fit, design, name, replicate, status, residua
       }
     }
   } else if (!is.null(fit)) {
-    diagnostic <- tryCatch(mfrmr::diagnose_mfrm(fit, residual_pca = residual_pca), error = identity)
+    diagnostic <- tryCatch(mfrmr::diagnose_mfrm(fit, fit_method = "plugin", residual_pca = residual_pca), error = identity)
     if (length(pca_plan) && inherits(diagnostic, "error")) {
       pca_error <- conditionMessage(diagnostic)
-      diagnostic <- tryCatch(mfrmr::diagnose_mfrm(fit), error = identity)
+      diagnostic <- tryCatch(mfrmr::diagnose_mfrm(fit, fit_method = "plugin"), error = identity)
     }
     if (inherits(diagnostic, "error")) {
       measures$Status <- reliability$Status <- "diagnostic_error"

@@ -2,7 +2,7 @@ format_ademp_report <- function(x,
                                 params = NULL,
                                 methods = "MML",
                                 model = c("RSM", "PCM"),
-                                mml_population = "estimate",
+                                mml_population = "fixed_standard_normal",
                                 mml_fixed_sd = NULL,
                                 ability_mean = 0,
                                 ability_sd = 1,
@@ -58,6 +58,7 @@ format_ademp_report <- function(x,
 
   if (is_sim) {
     st <- x$settings
+    if (missing(targets) && !is.null(x$settings$ranking_targets)) targets <- x$settings$ranking_targets
     comp <- x$comparison
     ov <- comp$overview
     base_ov <- if ("BaseDesign" %in% names(ov)) ov[!duplicated(ov$BaseDesign), , drop = FALSE] else ov
@@ -285,6 +286,12 @@ format_ademp_report <- function(x,
             if (is.null(seed_use)) "session RNG (.Random.seed)" else as.character(seed_use),
             prov$R, prov$mfrmplanr, prov$mfrmr)
   )
+
+  if (is_sim && !is.null(x$analytical_screen))
+    perf_lines <- c(perf_lines, paste("- Designs selected before simulation:",
+      paste(x$analytical_screen$selected_designs, collapse = ", ")))
+  if (is_sim && !is.null(x$settings$ranking_targets) && !identical(targets, x$settings$ranking_targets))
+    perf_lines <- c(perf_lines, "- This ranking uses revised targets. The simulated assignments and draws are unchanged.")
 
   results_block <- if (!is_sim) {
     paste(

@@ -42,7 +42,11 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
             all(s$Stable == s$StableHold + s$StableConclusive),
             all(s$Omissions == s$BaselineProvided * ifelse(startsWith(s$Design, "one"), 1, 4)),
             all(s$LostDirectOverlap[startsWith(s$Design, "one")] == 3L),
-            s$Complete[s$Design == "one [MML]"] == 3L,
+            s$Complete[s$Design == "one [MML]"] == 0L,
+            s$Unresolved[s$Design == "one [MML]"] == 3L,
+            s$Complete[s$Design == "four [MML]"] == 3L,
+            s$Comparable[s$Design == "four [MML]"] == 12L,
+            all(grepl("population_assumption_linked", sim$influence$Status[sim$influence$Design == "one [MML]"])),
             s$Unresolved[s$Design == "one [CML]"] == 3L,
             all(is.finite(sim$influence$Change[sim$influence$Comparable])))
   args$method <- "CML"

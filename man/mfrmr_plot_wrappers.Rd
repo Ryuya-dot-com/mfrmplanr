@@ -59,11 +59,18 @@ Titles, subtitles and captions are omitted by default. Read the notes
 with \code{attr(p, "mfrmplanr_notes")}. Add your own labels with
 \code{p + ggplot2::labs(title = "Study 1", caption = "First session")}
 or edit an interactive widget with \code{plotly::layout()}.
+Rendering keeps the original widget editable in R. The browser receives
+the plotted values and hover labels with evaluated R formulas omitted.
+Save the widget with \code{saveRDS()} to resume editing in R.
+For D-study frontiers, the widget retains the targets and allocation
+labels supplied by the installed engine. A label at the first rating
+count meeting a target describes a projection for the evaluated plans.
+It does not guarantee the same precision with a future sample.
 }
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{simulate_rating_designs}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.4.0" &&
+    utils::packageVersion("mfrmr") >= "0.4.7" &&
     requireNamespace("ggplot2", quietly = TRUE)) {
   d <- create_rating_design(24, 3, c("A", "B"))
   comp <- compare_rating_designs(list(planned = d))

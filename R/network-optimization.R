@@ -82,6 +82,60 @@ laplacian_objective <- function(L, criterion = c("A_optimal", "fiedler", "contra
   list(loss = loss, fiedler = fiedler, trace_pinv = tr_pinv, connected = TRUE)
 }
 
+assignment_order <- function(labels, ids, what) {
+  if (is.null(labels)) return(seq_along(ids))
+  if (anyNA(labels) || anyDuplicated(labels) || !setequal(labels, ids))
+    stop(what, " must name every ID exactly once.", call. = FALSE)
+  match(ids, labels)
+}
+
+assignment_capacity <- function(x, ids, n, minimum = 1L) {
+  if (is.null(x)) return(rep.int(n, length(ids)))
+  if (!is.numeric(x) || !is.null(dim(x)) || length(x) != length(ids) ||
+      any(!is.finite(x)) || any(x < minimum | x != trunc(x)))
+    stop("Supply one whole-number capacity per rater, each >= ", minimum, ".", call. = FALSE)
+  as.integer(pmin(n, x[assignment_order(names(x), ids, "Rater capacities")]))
+}
+
+# A greedy construction can fail even when another workload vector works.
+# Select eligible edges and send one unit from rater 1 to every other node.
+# The two nonnegative flows on each edge can only use a selected edge.
+connected_assignment <- function(demand, cap, target, allowed) {
+  P <- length(demand)
+  R <- length(cap)
+  if (is.null(allowed)) allowed <- matrix(TRUE, P, R)
+  infeasible <- function() stop("No feasible connected assignment under these constraints.", call. = FALSE)
+  if (any(rowSums(allowed) < demand) || any(colSums(allowed) == 0L)) infeasible()
+  edges <- which(allowed, arr.ind = TRUE)
+  p <- edges[, 1L]
+  r <- edges[, 2L]
+  n <- nrow(edges)
+  i <- seq_len(n)
+  j <- seq_len(R)
+  nodes <- P + R
+  # Rows: exact demand, workload caps, excess over target, flow balance, edge bounds.
+  mat <- rbind(cbind(p, i, 1), cbind(P + r, i, 1),
+               cbind(nodes + r, i, 1), cbind(nodes + j, 3*n + j, -1),
+               cbind(R + nodes + p, n+i, 1), cbind(R + nodes + p, 2*n+i, -1),
+               cbind(R + nodes + P+r, n+i, -1), cbind(R + nodes + P+r, 2*n+i, 1),
+               cbind(R + 2*nodes + i, i, 1-nodes),
+               cbind(R + 2*nodes + i, n+i, 1), cbind(R + 2*nodes + i, 2*n+i, 1))
+  balance <- rep.int(1, nodes)
+  balance[P + 1L] <- 1 - nodes
+  sol <- lpSolve::lp(objective.in = c(numeric(3*n), rep.int(1, R)), binary.vec = i,
+                     dense.const = mat,
+                     const.dir = rep(c("=", "<=", "=", "<="), c(P, 2*R, nodes, n)),
+                     const.rhs = c(demand, cap, target, balance, numeric(n)))
+  if (sol$status == 2L) infeasible()
+  if (sol$status != 0L) stop("Assignment search unresolved (solver status ", sol$status, ").", call. = FALSE)
+  A <- matrix(0L, P, R)
+  A[edges] <- as.integer(sol$solution[i] > 0.5)
+  if (any(rowSums(A) != demand) || any(colSums(A) > cap) ||
+      bipartite_components_from_incidence(A)$n_components != 1L)
+    stop("Assignment search unresolved after checking the solver result.", call. = FALSE)
+  A
+}
+
 construct_degree_bipartite <- function(m_vec, d_vec, allowed = NULL) {
   P <- length(m_vec)
   R <- length(d_vec)
@@ -92,10 +146,7 @@ construct_degree_bipartite <- function(m_vec, d_vec, allowed = NULL) {
     need <- m_vec[p]
     if (need == 0L) next
     elig <- if (is.null(allowed)) which(rem_r > 0L) else which(rem_r > 0L & allowed[p, ])
-    if (length(elig) < need) {
-      stop("No feasible 0-1 examinee-by-rater assignment satisfies the requested rater capacities and allowed cells.",
-           call. = FALSE)
-    }
+    if (length(elig) < need) return(NULL)
     # Pick raters with highest remaining capacity (Havel-Hakimi / Gale-Ryser rule)
     pick <- elig[order(rem_r[elig], decreasing = TRUE)[seq_len(need)]]
     A[p, pick] <- 1L
@@ -153,7 +204,7 @@ optimize_rating_design <- function(n_examinees,
   } else if (length(raters_per_examinee) == P && all(is.finite(raters_per_examinee)) &&
              all(raters_per_examinee == trunc(raters_per_examinee)) &&
              all(raters_per_examinee >= 1 & raters_per_examinee <= R)) {
-    m_vec <- as.integer(raters_per_examinee)
+    m_vec <- as.integer(raters_per_examinee[assignment_order(names(raters_per_examinee), p_names, "Demand")])
   } else {
     stop("`raters_per_examinee` must be a scalar or length-`n_examinees` integer vector in 1..n_raters.",
          call. = FALSE)
@@ -165,18 +216,13 @@ optimize_rating_design <- function(n_examinees,
     stop("Too few multi-rater examinees to connect all ", R, " raters.", call. = FALSE)
   }
 
+  cap <- assignment_capacity(rater_capacity, r_names, P)
   if (is.null(rater_capacity)) {
     base_d <- M_tot %/% R
     rem_d <- M_tot %% R
     d_vec <- rep.int(base_d, R)
     if (rem_d > 0L) d_vec[seq_len(rem_d)] <- d_vec[seq_len(rem_d)] + 1L
   } else {
-    if (!is.numeric(rater_capacity) || length(rater_capacity) != R || any(!is.finite(rater_capacity)) ||
-        any(rater_capacity < 1 | rater_capacity != trunc(rater_capacity))) {
-      stop("`rater_capacity` must be an integer vector of length `n_raters` with positive capacities.",
-           call. = FALSE)
-    }
-    cap <- pmin(P, as.integer(rater_capacity))
     if (sum(cap) < M_tot) {
       stop("Sum of `rater_capacity` (", sum(cap), ") is smaller than total required assignments (", M_tot, ").",
            call. = FALSE)
@@ -204,10 +250,12 @@ optimize_rating_design <- function(n_examinees,
   }
 
   if (!is.null(allowed_raters)) {
-    if (!is.matrix(allowed_raters) || nrow(allowed_raters) != P || ncol(allowed_raters) != R) {
+    if (!is.logical(allowed_raters) || anyNA(allowed_raters) || !is.matrix(allowed_raters) || nrow(allowed_raters) != P || ncol(allowed_raters) != R) {
       stop("`allowed_raters` must be a logical matrix of dimension n_examinees x n_raters.", call. = FALSE)
     }
-    allowed_raters <- matrix(as.logical(allowed_raters), nrow = P, ncol = R)
+    allowed_raters <- allowed_raters[assignment_order(rownames(allowed_raters), p_names, "Eligibility rows"),
+                                     assignment_order(colnames(allowed_raters), r_names, "Eligibility columns"),
+                                     drop = FALSE]
   }
 
   C_mat <- NULL
@@ -245,6 +293,7 @@ optimize_rating_design <- function(n_examinees,
   }
 
   A <- construct_degree_bipartite(m_vec, d_vec, allowed_raters)
+  if (is.null(A)) A <- connected_assignment(m_vec, cap, d_vec, allowed_raters)
   L <- rater_reduced_laplacian(A)
   cur <- laplacian_objective(L, criterion, C_mat)
   init_obj <- cur
@@ -308,8 +357,8 @@ optimize_rating_design <- function(n_examinees,
   }
 
   if (!cur$connected) {
-    stop("Could not connect all raters under the supplied `allowed_raters` / capacity constraints.",
-         call. = FALSE)
+    A <- connected_assignment(m_vec, cap, d_vec, allowed_raters)
+    cur <- laplacian_objective(rater_reduced_laplacian(A), criterion, C_mat)
   }
 
   edges_idx <- which(A == 1L, arr.ind = TRUE)
@@ -568,6 +617,23 @@ extract_planned_df <- function(planned_design) {
   planned_design
 }
 
+observed_assignments <- function(plan, data, score_col) {
+  if (!is.data.frame(data) || !all(c("Person", "Rater") %in% names(data)))
+    stop("Supply observed Person and Rater columns.", call. = FALSE)
+  for (key in c("Person", "Rater")) {
+    id <- as.character(data[[key]])
+    if (anyNA(id) || any(!nzchar(trimws(id))) || !all(id %in% as.character(plan[[key]])))
+      stop("Unknown or missing ", key, " in observed data.", call. = FALSE)
+  }
+  if (score_col %in% names(data)) {
+    scores <- data[[score_col]]
+    if (!is.numeric(scores) || !is.null(dim(scores)) || any(is.infinite(scores) | is.nan(scores)))
+      stop("Scores must be finite numeric values or NA.", call. = FALSE)
+    data <- data[!is.na(scores), , drop = FALSE]
+  }
+  data
+}
+
 audit_scoring_progress <- function(planned_design,
                                    observed_data,
                                    score_col = "Score",
@@ -587,13 +653,16 @@ audit_scoring_progress <- function(planned_design,
     rater_panels <- planned_design$rater_panels
   if (length(person_anchors) && is.null(contrast_weights))
     contrast_weights <- benchmark_panel_contrasts(rater_panels, unique(as.character(plan_df$Rater)))
-  if (!is.data.frame(observed_data) || !all(c("Person", "Rater") %in% names(observed_data))) {
-    stop("`observed_data` must be a data.frame containing 'Person' and 'Rater'.", call. = FALSE)
-  }
-  obs_df <- observed_data
+  obs_df <- observed_assignments(plan_df, observed_data, score_col)
   has_scores <- score_col %in% names(obs_df)
-  if (has_scores) {
-    obs_df <- obs_df[!is.na(obs_df[[score_col]]) & is.finite(as.numeric(obs_df[[score_col]])), , drop = FALSE]
+  # Pair-level progress is available even when the log omits rubric columns.
+  keys <- setdiff(names(plan_df), score_col)
+  coverage <- NULL
+  if (all(keys %in% names(obs_df))) {
+    observed <- unique(obs_df[keys])
+    observed$.recorded <- rep.int(TRUE, nrow(observed))
+    coverage <- merge(unique(plan_df[keys]), observed, by = keys, all.x = TRUE, sort = FALSE)
+    coverage$.recorded <- !is.na(coverage$.recorded)
   }
 
   all_p <- unique(as.character(plan_df$Person))
@@ -632,18 +701,20 @@ audit_scoring_progress <- function(planned_design,
     list(connected = length(active_r) == 1L, fiedler = NA_real_, trace_pinv = NA_real_)
   }
 
-  # Identify articulation raters among active raters (whose removal splits active components)
-  articulation <- character(0)
-  if (length(active_r) >= 3L && comp_obs >= 1L) {
-    for (r_i in active_r) {
-      rem_r <- setdiff(active_r, r_i)
-      A_sub <- A_obs[active_p, rem_r, drop = FALSE]
-      keep_p <- rowSums(A_sub) > 0L
-      if (!any(keep_p)) next
-      c_after <- bipartite_components_from_incidence(A_sub[keep_p, , drop = FALSE])$n_components
-      if (c_after > comp_obs) articulation <- c(articulation, all_r[r_i])
-    }
+  components_after <- rep.int(comp_obs, R)
+  unassigned <- integer(R)
+  for (r_i in active_r) {
+    remaining <- A_obs[active_p, setdiff(active_r, r_i), drop = FALSE]
+    keep <- rowSums(remaining) > 0L
+    unassigned[r_i] <- sum(!keep)
+    components_after[r_i] <- if (any(keep))
+      bipartite_components_from_incidence(remaining[keep, , drop = FALSE])$n_components else 0L
   }
+  articulation <- all_r[components_after > comp_obs]
+  counts <- function(df) tabulate(match(as.character(df$Rater), all_r), R)
+  planned_cells <- counts(unique(plan_df[keys]))
+  covered_cells <- if (is.null(coverage)) rep.int(NA_integer_, R) else
+    counts(coverage[coverage$.recorded, , drop = FALSE])
 
   rater_tbl <- data.frame(
     Rater = all_r,
@@ -652,10 +723,12 @@ audit_scoring_progress <- function(planned_design,
     CompletedEssays = colSums(completed),
     AdditionalEssays = colSums(additional),
     CompletionRate = ifelse(colSums(A_plan) > 0, colSums(completed) / colSums(A_plan), NA_real_),
+    PlannedCells = planned_cells, CompletedCells = covered_cells, ObservedRows = counts(obs_df),
+    ComponentsAfterRemoval = components_after, NewlyUnassigned = unassigned,
     ArticulationRisk = all_r %in% articulation,
     stringsAsFactors = FALSE
   )
-  if (has_scores && nrow(obs_df) > 0L) {
+  if (has_scores) {
     sc_num <- as.numeric(obs_df[[score_col]])
     r_chr <- as.character(obs_df$Rater)
     rater_tbl$MeanScore <- vapply(all_r, function(rn) {
@@ -698,6 +771,7 @@ audit_scoring_progress <- function(planned_design,
   }
 
   overview <- data.frame(
+    PlannedCells = sum(planned_cells), CompletedCells = sum(covered_cells), ObservedRows = nrow(obs_df),
     PlannedAssignments = sum(A_plan),
     CompletedAssignments = sum(completed),
     AdditionalAssignments = sum(additional),
@@ -721,6 +795,7 @@ audit_scoring_progress <- function(planned_design,
       overview = overview,
       raters = rater_tbl,
       contrasts = contrast_tbl,
+      cells = coverage,
       articulation_raters = articulation
     ),
     class = "mfrmplanr_progress_audit"
@@ -766,15 +841,9 @@ suggest_bridge_assignments <- function(planned_design,
     if (missing(contrast_weights)) contrast_weights <- planned_design$rater_contrasts
   }
   person_anchors <- validate_person_anchors(person_anchors, unique(as.character(plan_df$Person)))
-  base_df <- if (is.null(observed_data)) {
-    plan_df
-  } else {
-    if (score_col %in% names(observed_data)) {
-      observed_data[!is.na(observed_data[[score_col]]) & is.finite(as.numeric(observed_data[[score_col]])), , drop = FALSE]
-    } else {
-      observed_data
-    }
-  }
+  base_df <- if (is.null(observed_data)) plan_df else observed_assignments(plan_df, observed_data, score_col)
+  if (!all(names(plan_df) %in% names(base_df)))
+    stop("Provide all planned facets to augment the observed roster.", call. = FALSE)
 
   all_p <- unique(as.character(plan_df$Person))
   all_r <- unique(as.character(plan_df$Rater))
@@ -789,12 +858,8 @@ suggest_bridge_assignments <- function(planned_design,
     A[cbind(pi[ok], ri[ok])] <- 1L
   }
 
-  cap <- if (is.null(rater_capacity)) {
-    rep.int(P, R)
-  } else {
-    if (length(rater_capacity) != R) stop("`rater_capacity` must have length equal to number of raters.", call. = FALSE)
-    as.integer(rater_capacity)
-  }
+  cap <- assignment_capacity(rater_capacity, all_r, P, minimum = 0L)
+  if (any(colSums(A) > cap)) stop("Existing assignments exceed rater capacity.", call. = FALSE)
 
   C_mat <- NULL
   if (criterion == "contrast_optimal") {

@@ -152,6 +152,8 @@ if (requireNamespace("shiny", quietly = TRUE) &&
       session$setInputs(topology = tp, p_range = c(25, 35), n_rater = 5L, raters_per_person = 4L)
       stopifnot(all(planned_cells() == current_comparison()$overview$RatingCells))
     }
+    session$setInputs(topology = "anchor", p_range = c(24, 34), anchor_persons = 3L)
+    stopifnot(all(planned_cells() == current_comparison()$overview$RatingCells))
     session$setInputs(topology = "panel_share", p_range = c(25, 35), n_rater = 5L, raters_per_person = 4L)
     stopifnot(inherits(tryCatch(current_comparison(), validation = identity), "validation"))
     session$setInputs(topology = "panel_share", p_range = c(25, 35), n_rater = 5L, raters_per_person = 2L)

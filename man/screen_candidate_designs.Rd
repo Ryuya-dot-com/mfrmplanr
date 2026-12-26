@@ -62,6 +62,11 @@ estimate_halo_design_effect(design, scores, context_col = "Criterion")
   \item{scores}{Numeric vector of observed or simulated ratings aligned with \code{design}.}
   \item{context_col}{Name of the multi-criterion column within each performance (default \code{"Criterion"}).}
 }
+\details{
+Contrast support is checked with normalized weights after profiling out
+person effects, also for MML. The original weight units determine the
+standard error. Population assumptions alone do not qualify a comparison.
+}
 \value{
 \code{screen_candidate_designs()} returns an object of class \code{"mfrmplanr_screen"}
 containing \code{table}, \code{selected_designs}, \code{filtered_comparison}, and \code{settings}.

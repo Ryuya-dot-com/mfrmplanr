@@ -1,0 +1,137 @@
+name: R-CMD-check
+
+'on':
+  push:
+    branches: ['dev/**', 'development/**']
+
+permissions:
+  contents: read
+
+env:
+  MFRMR_SHA: '545b3c0cc48ae0e59359af2c530d08187bb7794a'
+  R_KEEP_PKG_SOURCE: 'yes'
+  _R_CHECK_FORCE_SUGGESTS_: 'true'
+  OMP_NUM_THREADS: '1'
+  OPENBLAS_NUM_THREADS: '1'
+  VECLIB_MAXIMUM_THREADS: '1'
+
+jobs:
+  check:
+    name: ${{ matrix.id }} (${{ matrix.r }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {id: macos-release,       os: macos-latest,   r: release}
+          - {id: windows-release,     os: windows-latest, r: release}
+          - {id: ubuntu-release,      os: ubuntu-latest,  r: release}
+          - {id: ubuntu-oldrel-1,     os: ubuntu-latest,  r: oldrel-1}
+          - {id: ubuntu-devel,        os: ubuntu-latest,  r: devel}
+          - {id: windows-cran-timing, os: windows-latest, r: release}
+    env:
+      CELL: ${{ matrix.id }}
+      NOT_CRAN: ${{ matrix.id == 'ubuntu-release' && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: planner
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Ryuya-dot-com/mfrmr
+          ref: ${{ env.MFRMR_SHA }}
+          path: engine
+          persist-credentials: false
+
+      - uses: r-lib/actions/setup-pandoc@v2
+      - uses: r-lib/actions/setup-r@v2
+        with:
+          r-version: ${{ matrix.r }}
+          http-user-agent: ${{ matrix.r == 'devel' && 'release' || '' }}
+          use-public-rspm: true
+      - name: Install XQuartz runtime
+        if: runner.os == 'macOS'
+        run: |
+          brew install --cask xquartz
+          test -f /opt/X11/lib/libXrender.1.dylib
+
+      - name: Resolve planner dependencies without following the unpinned Remotes field
+        shell: Rscript {0}
+        run: |
+          engine <- read.dcf("engine/DESCRIPTION")
+          planner <- read.dcf("planner/DESCRIPTION")
+          # A temporary dependency manifest outside both source trees.
+          imports <- trimws(strsplit(planner[1, "Imports"], ",")[[1]])
+          required <- c(strsplit(engine[1, "Imports"], ",")[[1]],
+                        imports[!grepl("^mfrmr\\b", imports)])
+          required <- unique(trimws(required))
+          optional <- trimws(unlist(strsplit(planner[1, c("Suggests", "Enhances")], ",")))
+          pkg <- function(x) sub("[[:space:](].*$", "", x)
+          # ggplot2 and Matrix are already engine imports.
+          common <- optional[pkg(optional) %in% pkg(required)]
+          stopifnot(all(common %in% required), !anyDuplicated(pkg(required)))
+          engine[1, "Imports"] <- paste(required, collapse = ", ")
+          engine[1, "Suggests"] <- paste(setdiff(optional, common), collapse = ", ")
+          write.dcf(engine, "DESCRIPTION")
+
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          cache: always
+          cache-version: 'planner-1-${{ env.MFRMR_SHA }}'
+          needs: check
+          extra-packages: |
+            any::codetools
+            any::digest
+            any::pkgbuild
+            any::rcmdcheck
+            any::jsonlite
+            any::RSpectra
+            any::testthat
+            ${{ runner.os == 'macOS' && 'knitr=?source, xfun=?source' || '' }}
+
+      - name: Install the pinned engine outside the dependency cache
+        shell: bash
+        run: |
+          test "$(git -C engine rev-parse HEAD)" = "$MFRMR_SHA"
+          test "$(git -C planner rev-parse HEAD)" = "$GITHUB_SHA"
+          mkdir engine-library
+          R CMD INSTALL --library=engine-library engine
+
+      - uses: r-lib/actions/setup-tinytex@v2
+        if: matrix.id == 'windows-cran-timing'
+        env:
+          TINYTEX_INSTALLER: TinyTeX
+          TINYTEX_VERSION: '2026.11'
+
+      - name: Build and check the planner archive
+        env:
+          R_LIBS: ${{ github.workspace }}/engine-library
+        run: Rscript --vanilla planner/scripts/planner/ci.R
+
+      - name: Check the installed API, statistical results and Shiny output
+        if: matrix.id == 'ubuntu-release'
+        shell: bash
+        run: |
+          set -eo pipefail
+          root="$PWD"
+          mkdir planner-library
+          export R_LIBS="$root/planner-library:$root/engine-library"
+          R CMD INSTALL --install-tests -l planner-library results/mfrmplanr_*.tar.gz
+          planner_version=$(Rscript --vanilla -e 'cat(read.dcf("planner/DESCRIPTION")[1, "Version"])')
+          engine_version=$(Rscript --vanilla -e 'cat(read.dcf("engine/DESCRIPTION")[1, "Version"])')
+          Rscript --vanilla -e 'library(mfrmplanr); x <- bn_operational_risk(); stopifnot(setequal(bnlearn::nodes(as_bnlearn(x)), names(x$nodes)))'
+          cd planner/scripts/planner
+          for scope in quick api validity parity; do
+            Rscript --vanilla run.R "$scope" "$root/planner-library" "$planner_version" \
+                "$root/engine-library" "$engine_version" 2>&1 | tee "$root/results/$scope.log"
+            grep -Fx "COMPLETE $scope" "$root/results/$scope.log"
+          done
+
+      - name: Retain source, logs, dependency versions and timing evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: r-cmd-check-${{ matrix.id }}
+          path: results/
+          if-no-files-found: error

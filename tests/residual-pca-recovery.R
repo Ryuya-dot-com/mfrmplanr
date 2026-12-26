@@ -92,15 +92,18 @@ if (requireNamespace("mfrmr", quietly = TRUE)) {
   a$rater_severity <- .6
   a$rater_contrasts <- b$rater_contrasts
   a$method <- "MML"
-  empty <- run(a)
-  stopifnot(all(is.na(empty$contrast_intervals$Truth)))
-  if ("mfrm_contrasts" %in% getNamespaceExports("mfrmr")) {
-    a$method <- c("JML", "MML")
-    x <- run(a)
-    j <- subset(x$contrast_intervals, Design == "separate [JML]")
-    m <- subset(x$contrast_intervals, Design == "separate [MML]")
-    stopifnot(all(j$Attempted), !any(m$Attempted), identical(j$Truth, m$Truth), any(j$Truth != 0))
-  }
+  # A separate covariance path still skips the disconnected schedule.
+  empty <- run(c(a, list(se_type = "sandwich")))
+  stopifnot(!any(empty$contrast_intervals$Attempted), all(is.na(empty$contrast_intervals$Truth)))
+  single <- run(a)
+  a$method <- c("JML", "MML")
+  x <- run(a)
+  j <- subset(x$contrast_intervals, Design == "separate [JML]")
+  m <- subset(x$contrast_intervals, Design == "separate [MML]")
+  stopifnot(all(j$Attempted), all(m$Attempted), identical(j$Truth, m$Truth), any(j$Truth != 0),
+            identical(m$Truth, single$contrast_intervals$Truth),
+            !any(m$Provided), !any(m$WithinPersonSupport),
+            summary(single, type = "contrasts")$PopulationLinked == args$nsim)
   a <- args
   a$method <- "JML"
   a$rater_contrasts <- b$rater_contrasts

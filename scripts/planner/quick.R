@@ -1,4 +1,4 @@
-# These tests are shipped in the source archive and require no fitting package.
+# These tests are shipped in the source archive and do not fit any models.
 for (test in c("release-scope", "rating-choices", "group-overlap")) {
   check(test, {
     path <- system.file("tests", paste0(test, ".R"), package = "mfrmplanr", mustWork = TRUE)
@@ -13,4 +13,4 @@ check("roster counts and invalid inputs", {
             rejects(create_rating_design(10, 2, raters_per_examinee = 3)),
             rejects(create_candidate_grid(10.5, 2)))
 })
-check("no fitting namespace loaded", stopifnot(!"mfrmr" %in% loadedNamespaces()))
+check("required engine", stopifnot(package_version(getNamespaceVersion("mfrmr")) >= "0.4.7"))

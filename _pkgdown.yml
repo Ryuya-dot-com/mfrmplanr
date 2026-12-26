@@ -31,6 +31,7 @@ reference:
     contents:
       - create_rating_design
       - compare_rating_designs
+      - compare_pair_designs
       - audit_group_overlap
       - audit_change_design
       - optimize_rating_design

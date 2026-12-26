@@ -60,7 +60,10 @@ examinees when \code{topology} is \code{"anchor"} or \code{"panel_share"}.}
 \code{Rater}, and any declared context facet columns.
 \code{create_candidate_grid()} returns an \code{mfrmplanr_designs} comparison
 object ready for \code{summary()}, \code{plot()}, \code{predict_design_risk()},
-and \code{simulate_rating_designs()}.
+and \code{simulate_rating_designs()}. A mixed grid reports skipped combinations
+in \code{excluded_grid} with the requested counts and reason. If every
+candidate fails, construction stops. Requested counts are never silently
+reduced to fit the total number of raters or examinees.
 }
 \seealso{\code{\link{compare_rating_designs}}, \code{\link{simulate_rating_designs}}}
 \examples{

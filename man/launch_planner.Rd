@@ -8,6 +8,9 @@ candidate grid building, algebraic connectivity and Bayesian network operational
 risk forecasts, \pkg{mfrmr} theoretical and diagnostic visualizations, Monte Carlo
 estimator comparisons with \eqn{\pm 1.96} MCSE intervals, assignment roster CSV
 exports, and self-contained \pkg{mfrmplanr} R script generation.
+The planner converts interactive plots to JSON for browser display.
+Running a simulation, saving its R object or exporting a CSV requires
+no manual JSON conversion.
 
 \code{make_planning_parameters()} generates centered normal-quantile rater and
 context-facet effect vectors normalized to the exact requested sample standard

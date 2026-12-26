@@ -29,7 +29,8 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
                         halo_remedy = c("none", "bundle_sum", "testlet_mml"),
                         testlet_facets = NULL,
                         screen_top_k = NULL,
-                        leave_one_out = c("none", "shared", "person"))
+                        leave_one_out = c("none", "shared", "person"),
+                        screen_targets = NULL)
 }
 \arguments{
   \item{bias_target}{Optional list with character IDs \code{rater} and \code{criterion}
@@ -85,7 +86,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   before calibration and rescales Fair Average back onto the per-criterion rubric
   scale), or \code{"testlet_mml"} (fits a 1-stage or 2-stage hierarchical
   random-testlet MML model via \code{mfrmr::mfrm_testlet_batch_fit()} in
-  \pkg{mfrmr} >= 0.4.1 to recover unattenuated facet contrasts, examinee EAP
+  \pkg{mfrmr} >= 0.4.7 to recover unattenuated facet contrasts, examinee EAP
   intervals, and nested testlet variances).}
   \item{testlet_facets}{Optional character vector of length 1 (for example
   \code{"Rater"} or \code{"Task"}) or length 2 (for example
@@ -99,6 +100,11 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
   observed persons. All ratings of that person are removed together.
   Requires a version of \pkg{mfrmr} supporting this option, ordinary JML,
   CML or MML, model SEs and \code{halo_remedy = "none"}.}
+  \item{screen_targets}{Named list passed to \code{screen_candidate_designs()}
+  when \code{screen_top_k} is set. Allowed entries are \code{min_usable_rate},
+  \code{min_person_r2}, \code{max_person_rmse}, \code{max_rater_rmse} and
+  \code{contrast_tolerance}. Inspect \code{analytical_screen$candidates},
+  \code{selected_designs} and \code{settings} for the original roster and selection.}
   \item{screen_top_k}{Optional positive integer running
   \code{\link{screen_candidate_designs}} across all candidates first and executing
   Monte Carlo calibrations only on the top \code{screen_top_k} ranked designs
@@ -179,9 +185,7 @@ simulate_rating_designs(comparison, thresholds, rater_severity,
 }
 \details{
 When a comparison supplies \code{person_anchors}, the default estimator is
-ordinary JML. Fixed-ability simulation requires a build of \pkg{mfrmr}
-with person anchors, including the \code{development/0.4.0-fixed-abilities}
-branch. The original 0.4.0 release has no person anchors. Both RSM and PCM generate scores at the supplied logits and fit the
+ordinary JML. Both RSM and PCM generate scores at the supplied logits and fit the
 observed scripts at those same values, including in representative refits.
 Person recovery, cut-score decisions and precision denominators count only
 free persons. \code{keep_scores = TRUE} labels known inputs with
@@ -227,7 +231,10 @@ abilities. Use the assignment audit and direct simulation with fixed scripts.
   to RSM and PCM does not remove this numerical limitation.
 
   Per-replication results retain convergence, the engine-reported iteration
-  count, inference readiness and exclusion reasons. Failed and unattempted
+  count, inference readiness and exclusion reasons. Standard batch fits use
+  the requested replication IDs and record errors independently. For a failed
+  fit, \code{FailedStage} reports input, estimation or a general fit error.
+  Failed and unattempted
   replications remain visible. Recovery is evaluated separately for persons
   and raters after the common readiness and category-support checks.
 
@@ -240,11 +247,12 @@ abilities. Use the assignment audit and direct simulation with fixed scripts.
 
   By default connected designs with complete rubrics are attempted.
   Use allow_partial for incomplete planned rubrics. Known rater anchors can
-  link disconnected designs. With an engine exporting \code{mfrm_contrasts()}, ordinary JML also
-  attempts unlinked designs when a rater or criterion contrast is requested,
+  link disconnected designs. Ordinary JML, MML and CML with model-based
+  standard errors and the original rating scale attempt unlinked designs
+  when a rater or criterion contrast is requested,
   to evaluate comparisons within connected components. Budget checks
   are available from \code{comparison} and do not stop a simulation. Fits
-  use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.4.0 or later, with
+  use \code{mfrmr::mfrm_batch_fit()} from mfrmr 0.4.7 or later, with
   the requested calibration and scoring methods. Generating values are not passed to the estimator except for explicitly
   supplied known rater anchors.
 
@@ -366,7 +374,7 @@ Planned rosters and assignments remain in comparison. Replication rows report
 ObservedRatingCells, ObservedPersons, ObservedRaters and ObservedComponents.
 Independent cell loss and rater dropout are applied after rating generation,
 without replacing lost ratings or enlarging the budget. Empty realized designs
-are unattempted. The same contrast-specific JML rule applies when missingness
+are unattempted. The same contrast-specific rule applies when missingness
 disconnects a planned design. Every replication remains in the planned denominator.
 Missing person/rater estimates are matched back to the planned roster.
 Retained scores use Status (and FairStatus) = "not_observed" for people
@@ -396,9 +404,10 @@ criterion-specific PCM ladders, the centered location includes the mean
 generating step for that criterion. Under subskill or halo scenarios, comparisons
 are against the generating structural contrast. Zero-sum weights remove the arbitrary panel location origin.
 The true contrast uses generating severities; positive a-minus-b indicates
-that rater a is more severe. Ordinary JML uses \code{mfrm_contrasts()} for the requested facet and
-confidence level when the engine exports this function. Other
-fits use \code{vcov()} for that facet. Variance is
+that rater a is more severe. Ordinary JML, MML and CML with model-based
+standard errors and no halo remedy use \code{mfrm_contrasts()} at the
+requested confidence level. The other covariance paths use \code{vcov()}.
+Variance is
 \eqn{c^T V c}, including off-diagonal covariance, and limits use a normal
 quantile. These are marginal, unadjusted intervals, not simultaneous intervals
 or sandwich intervals. The approximation depends on calibration method and
@@ -417,8 +426,7 @@ of persons omitted, contrasts on separate facets and replications.
 
 \code{contrast_intervals} retains every design/replication/contrast, truth,
 estimate, SE, limits, level, attempted/provided status, coverage and reason.
-The planner requires full step support for each interval. With an engine exporting
-\code{mfrm_contrasts()}, ordinary JML uses the engine's contrast-specific readiness.
+The planner checks step support before using contrast-specific readiness.
 \code{unidentified_contrast} indicates an undetermined contrast on the fitted
 scale. \code{no_finite_contrast_mle} indicates a likelihood boundary.
 \code{contrast_invariant_covariance_unverified} withholds an interval when
@@ -427,7 +435,10 @@ another parameter diverges and the covariance for this contrast is unverified.
 \code{SharedPersons} counts observed people common to the positive and
 negative sides. \code{JMLInformativeSharedPersons} counts the non-extreme
 people among them. These counts are NA when the audit is unavailable.
-Other estimators and engines without this function use whole-fit readiness for intervals.
+For MML, inspect \code{WithinPersonSupport}, \code{ComparedPersons} and
+\code{LinkBasis}. An interval relying solely on population assumptions is
+withheld. The contrast summary counts these rows in \code{PopulationLinked}.
+A within-panel interval does not establish a common scale for all scores.
 Failed or unattempted fits and missing or
 invalid covariance do not yield replacement intervals; Covered remains NA.
 Nonpositive contrast variance is rejected, not converted to a zero-width CI.
@@ -514,7 +525,7 @@ error. Inspect both scales and availability before choosing a design.
 \code{\link{summary.mfrmplanr_simulation}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.4.0") {
+    utils::packageVersion("mfrmr") >= "0.4.7") {
   plan <- expand.grid(Person = paste0("e", 1:30), Rater = c("r1", "r2"),
                       Criterion = c("Content", "Delivery"))
   comparison <- compare_rating_designs(list(full = plan))

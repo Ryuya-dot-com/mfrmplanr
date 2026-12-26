@@ -4,9 +4,6 @@ launch_planner <- function(...) {
       stop("Install package '", pkg, "' to launch the interactive MFRM planner.", call. = FALSE)
     }
   }
-  if (utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("The interactive MFRM planner requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   app_dir <- system.file("shiny", "planner", package = "mfrmplanr")
   if (!nzchar(app_dir) || !dir.exists(app_dir)) {
     stop("Could not locate 'inst/shiny/planner' in the installed 'mfrmplanr' package.", call. = FALSE)
@@ -601,6 +598,11 @@ planner_tradeoff_ggplot <- function(simulation, ranking_df,
   )
 }
 
+planner_screen_targets <- function(target_rel, target_rater_rmse, tolerance = NULL) {
+  list(min_usable_rate = 0.90, min_person_r2 = target_rel,
+       max_rater_rmse = target_rater_rmse, contrast_tolerance = tolerance)
+}
+
 planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee,
                                   anchor_examinees, extra_df, n_cat, methods,
                                   model, step_facet, reps, sd_person, sd_rater,
@@ -632,7 +634,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
       }, character(1))
       extra_lines <- paste0("extra_facets <- list(\n", paste(parts, collapse = ",\n"), "\n)")
     }
-    sd_parts <- sprintf("%s = %.2f", ef$name, ef$sd)
+    sd_parts <- sprintf("%s = %.15g", ef$name, ef$sd)
     facet_sds_line <- sprintf("facet_sds <- c(%s)", paste(sd_parts, collapse = ", "))
   }
 
@@ -649,11 +651,11 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
       bn_gen_block <- paste(
         sprintf("bn_lvls <- %s", lv_str),
         sprintf(
-          "bn_edges <- rbind(\n  data.frame(from = 'Ability', to = bn_lvls, weight = c(1.0, rep(%.4f, length(bn_lvls) - 1L))),\n  data.frame(from = bn_lvls[-length(bn_lvls)], to = bn_lvls[-1L], weight = %.2f)\n)",
+          "bn_edges <- rbind(\n  data.frame(from = 'Ability', to = bn_lvls, weight = c(1.0, rep(%.17g, length(bn_lvls) - 1L))),\n  data.frame(from = bn_lvls[-length(bn_lvls)], to = bn_lvls[-1L], weight = %.15g)\n)",
           w_d, w_c
         ),
         sprintf(
-          "bn_gen <- bn_generating_model(\n  facet = '%s', edges = bn_edges,\n  residual_sd = setNames(rep(0.22, length(bn_lvls)), bn_lvls),\n  halo_sd = %.2f, workload_drift = %.2f\n)",
+          "bn_gen <- bn_generating_model(\n  facet = '%s', edges = bn_edges,\n  residual_sd = setNames(rep(0.22, length(bn_lvls)), bn_lvls),\n  halo_sd = %.15g, workload_drift = %.15g\n)",
           target_f, halo_sd, workload_drift
         ),
         sep = "\n"
@@ -661,7 +663,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     } else {
       f_arg <- if (is.null(target_f)) "NULL" else sprintf("'%s'", target_f)
       bn_gen_block <- sprintf(
-        "bn_gen <- bn_generating_model(facet = %s, halo_sd = %.2f, workload_drift = %.2f)",
+        "bn_gen <- bn_generating_model(facet = %s, halo_sd = %.15g, workload_drift = %.15g)",
         f_arg, halo_sd, workload_drift
       )
     }
@@ -692,7 +694,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     bn_gen_block,
     "",
     sprintf(
-      "params <- make_planning_parameters(\n  comparison = comparison,\n  n_cat = %dL,\n  model = '%s',\n  step_facet = %s,\n  rater_sd = %.2f,\n  facet_sds = facet_sds,\n  seed = %dL%s\n)",
+      "params <- make_planning_parameters(\n  comparison = comparison,\n  n_cat = %dL,\n  model = '%s',\n  step_facet = %s,\n  rater_sd = %.15g,\n  facet_sds = facet_sds,\n  seed = %dL%s\n)",
       as.integer(n_cat), model,
       if (is.null(step_facet) || model == "RSM") "NULL" else sprintf("'%s'", step_facet),
       sd_rater, as.integer(seed),
@@ -717,17 +719,22 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
         if ("fit" %in% measurement_reports) "  keep_diagnostics = TRUE,\n",
         if (!identical(se_type, "model")) sprintf("  se_type = '%s',\n", se_type),
         if (!identical(halo_remedy, "none")) sprintf("  halo_remedy = '%s',\n", halo_remedy),
-        if (!is.null(screen_top_k) && screen_top_k > 0L) sprintf("  screen_top_k = %dL,\n", as.integer(screen_top_k)),
+        if (!is.null(screen_top_k) && screen_top_k > 0L) {
+          targets <- planner_screen_targets(target_rel, target_rater_rmse, if (!is.null(panel_gap)) panel_tol)
+          sprintf("  screen_top_k = %dL,\n  screen_targets = %s,\n",
+                  as.integer(screen_top_k), paste(deparse(targets, control = c("showAttributes", "digits17")), collapse = " "))
+        },
         if (length(criterion_pair)) paste0("  criterion_contrasts = ",
           paste(deparse(planner_criterion_weights(criterion_pair)), collapse=" "), ",\n")), collapse = ""), as.integer(seed)
     ),
     "",
     sprintf(
-      "ranking <- summary(simulation, type = 'ranking', min_usable_rate = 0.90, min_person_r2 = %.2f, max_rater_rmse = %.2f%s)",
+      "targets <- list(min_usable_rate = 0.90, min_person_r2 = %.15g, max_rater_rmse = %.15g%s)",
       target_rel, target_rater_rmse,
       if (!is.null(target_fair_rmse) && is.finite(target_fair_rmse) && target_fair_rmse > 0)
-        sprintf(", max_fair_rmse = %.2f", target_fair_rmse) else ""
+        sprintf(", max_fair_rmse = %.15g", target_fair_rmse) else ""
     ),
+    "ranking <- do.call(summary, c(list(object = simulation, type = 'ranking'), targets))",
     "print(ranking)",
     if (!is.null(bias_target)) "print(summary(simulation, type = 'bias'))",
     if ("fair" %in% measurement_reports) "print(summary(simulation, type = 'fair_average'))",
@@ -747,9 +754,9 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     "best_plan <- head(ranking$BaseDesign[ranking$Tier == 'Pass'], 1L)",
     "# if (length(best_plan)) write.csv(comparison$designs[[best_plan]], 'rating_assignment_roster.csv', row.names = FALSE)",
     "",
-    "# Posterior Bayesian network update & mfrmr 0.4.0 diagnostic wrappers",
+    "# Posterior Bayesian network update & mfrmr diagnostic wrappers",
     sprintf(
-      "bn_post <- fit_bn_from_simulation(simulation, min_person_r2 = %.2f, max_rater_rmse = %.2f)",
+      "bn_post <- fit_bn_from_simulation(simulation, min_person_r2 = %.15g, max_rater_rmse = %.15g)",
       target_rel, target_rater_rmse
     ),
     "plot(bn_post)",
@@ -764,7 +771,7 @@ planner_generate_code <- function(p_vals, n_rater, topology, raters_per_examinee
     "",
     "# Standardized ADEMP simulation report (Markdown for OSF / Registered Reports)",
     sprintf(
-      "# writeLines(format_ademp_report(simulation%s), 'ademp_simulation_report.md')",
+      "report <- format_ademp_report(simulation, targets = targets%s)\n# writeLines(report, 'ademp_simulation_report.md')",
       if (!is.null(panel_gap)) sprintf(", panel_tolerance = %.15g", panel_tol) else ""
     )
   ), collapse = "\n")

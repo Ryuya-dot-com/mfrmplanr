@@ -10,6 +10,37 @@ proposed assignments and a workload limit. For connected assignments,
 calibration precision, panel equivalence, and bias-detection power in an ordinal
 Many-Facet Rasch Model (MFRM) scenario.
 
+### Start with your planning question
+
+The 0.3.1 development version requires **mfrmr 0.4.7 or later**.
+See [installation](#installation) for local builds.
+
+- **Check an existing roster.** Use `compare_rating_designs(list(current = roster))`
+  to inspect workload and connectivity. Set the rating budget when creating
+  the comparison. Use `summary(plans, type = "budget", reference = "current")`
+  for additional assignment constraints across alternatives.
+- **Compare new rosters.** Build a grid with `create_candidate_grid()` and inspect
+  `$excluded_grid` for requested combinations that could not be built.
+  Simulate the feasible options and read workload, `Tier` and `Decision` together.
+  The logical `Pass` field checks point targets. A `Borderline` tier indicates
+  that the evidence for meeting those targets remains uncertain.
+- **Try the interactive planner.** Call `launch_planner()`. The preview and
+  exported code use the current controls. A completed run keeps its original
+  screening targets and assignments. Changing precision targets reranks
+  saved draws without simulating additional designs.
+
+### Fixed pairs in a speaking test
+
+Use `compare_pair_designs(list(current = plan, revised = alternative))`
+for an individual task and a conversation with the same partner. See
+`?compare_pair_designs` for a complete eight-speaker example. Inspect
+`$costs` for rating cells and rater assignments, `$comparisons` for the
+number of identifiable differences, and `$rotation` for rater switches
+and separation. Supply observed scores by schedule name and declare the
+maximum permitted score. One rater listening to both partners counts as
+one conversation assignment and can produce several ratings. The audit
+does not estimate person scores or select a sample size.
+
 ### `mfrmplanr` vs. `mfrmr` (Before vs. After Scoring)
 
 | Stage | Package | What you do |
@@ -66,13 +97,7 @@ benchmarks. Its probability is 1/4 under the specified generating model.
 The audit can establish a structural link before scoring. The simulation
 estimates interval availability and coverage over repeated scoring. The R
 simulation uses ordinary JML and treats the supplied abilities as known.
-Use unique script IDs if each response has its own logit. Install these
-development branches for fixed-script planning on the 0.4.0 engine:
-
-```r
-remotes::install_github("Ryuya-dot-com/mfrmr@development/0.4.0-fixed-abilities", upgrade = "never")
-remotes::install_github("Ryuya-dot-com/mfrmplanr@development/benchmark-planning", upgrade = "never")
-```
+Use unique script IDs if each response has its own logit.
 
 ### How many scripts must the second rater read?
 
@@ -197,7 +222,7 @@ From the R console, every planning study follows the same 3-step workflow:
 ```r
 library(mfrmplanr)
 
-# 1. Propose & audit candidate rosters (instant in base R; no simulation yet)
+# 1. Propose & audit candidate rosters (no model fitting required)
 comparison <- create_candidate_grid(
   n_examinees = c(30L, 60L),
   n_raters = 6L,
@@ -223,13 +248,18 @@ simulation <- simulate_rating_designs(
   nsim = 20L,
   seed = 2026L
 )
-summary(simulation, type = "ranking",
-        min_usable_rate = 0.90, min_person_r2 = 0.80, max_rater_rmse = 0.30)
+targets <- list(min_usable_rate = 0.90, min_person_r2 = 0.80, max_rater_rmse = 0.30)
+ranking <- do.call(summary, c(list(object = simulation, type = "ranking"), targets))
+ranking[c("BaseDesign", "RatingCells", "Pass", "Tier", "Decision")]
 
-# 3. Visualize trade-offs & export a standardized ADEMP report / field roster
+# 3. Use the same targets in the completed report.
 plot(simulation, metric = "person", x_axis = "rating_cells")
-cat(format_ademp_report(simulation))
-# write.csv(comparison$designs[[1]], "rating_assignment_roster.csv", row.names = FALSE)
+cat(format_ademp_report(simulation, targets = targets))
+
+# Inspect the covariance and score predictions from a single fitted replicate.
+fit <- fit_design_replicate(simulation, simulation$conditions$Design[1], 1L)
+vcov(fit, facet = "Rater")
+head(predict(fit, type = "response"))
 ```
 
 ### Choose a Workflow & Estimator by Question
@@ -271,27 +301,19 @@ on the same roster, see `?drift_solver_guide`.
 
 ### Installation
 
-Assignment checks and discrete Bayesian network risk forecasts run in base R.
-Simulation and theoretical/diagnostic plot wrappers use `mfrmr` (>= 0.4.0);
-plots use `ggplot2` (and optional `plotly` for `interactive = TRUE`). To reproduce the 0.3.0 release with the validated mfrmr 0.4.1 engine, install
-the tagged packages and the optional plotting and planner dependencies:
-
-```r
-install.packages(c("remotes", "ggplot2", "shiny", "plotly", "knitr", "kableExtra"),
-                 repos = "https://cran.r-project.org")
-remotes::install_github("Ryuya-dot-com/mfrmr@v0.4.1", upgrade = "never")
-remotes::install_github("Ryuya-dot-com/mfrmplanr@v0.3.0", upgrade = "never")
-```
-
-If the current binary is not yet available for your platform, use
-`type = "source"` with an appropriate C++17 compiler toolchain. To install
-`mfrmplanr` from the archive or a development checkout, use:
+The 0.3.1 development version requires `mfrmr` **0.4.7 or later** and
+`lpSolve`, including for assignment audits. Use matching local sources
+while the engine is in development. Install the engine first in the same
+R library. A source install of the engine needs a C++17 toolchain.
 
 ```sh
-R CMD INSTALL /path/to/mfrmplanr_0.3.0.tar.gz
-# Or, from a checkout:
-R CMD INSTALL /path/to/mfrmplanr
+R CMD INSTALL /path/to/mfrmr_0.4.7.tar.gz
+R CMD INSTALL /path/to/mfrmplanr_0.3.1.tar.gz
 ```
+
+For the interactive planner, also install `shiny`, `ggplot2`, `plotly`,
+`knitr` and `Matrix`. The hosted app and the tagged 0.3.0 package can
+differ from this checkout.
 
 Published-parameter reproduction scripts (Yamashita & Mizumoto, 2026; Xiao, Patz,
 & Wilson, 2026) are bundled in `system.file("examples/published-sparse-bias-and-hybrid.R", package = "mfrmplanr")`.
@@ -913,9 +935,10 @@ panels, the observed scores can yield no finite estimate of the difference.
 `SharedPersons` counts people scored by at least one level on each side.
 `JMLInformativeSharedPersons` counts those with non-extreme total scores.
 One person may contribute several performances. The planner still requires
-all declared step categories for interval evaluation. The tagged mfrmr 0.4.0
-release uses whole-fit readiness and connectivity checks. Its fixed-abilities
-development branch evaluates each requested JML contrast separately.
+all declared step categories for interval evaluation. Ordinary MML, CML
+and JML with model-based standard errors use the engine's decision for
+each contrast. An MML difference supported only by population assumptions
+is flagged and withheld. Check `LinkBasis` and `Status` in `contrast_intervals`.
 
 For fixed-budget two-panel designs that reallocate `k` double- or multi-marked
 examinees across panels without adding total workload, pass

@@ -29,14 +29,14 @@ stopifnot(
 )
 tb_scr <- summary(scr_cml)
 # Zero-bridge (`share0`) CML contrast must be detected as unidentified analytically,
-# while MML contrast remains algebraically identified (via normal population prior):
+# The same comparison under MML would be supported only by the population prior.
 sh0_cml <- tb_scr[tb_scr$BaseDesign == "P30_R6_share0_m2" & tb_scr$Estimator == "CML", ]
 sh0_mml <- tb_scr[tb_scr$BaseDesign == "P30_R6_share0_m2" & tb_scr$Estimator == "MML", ]
 stopifnot(
   !isTRUE(sh0_cml$ContrastIdentified),
   is.na(sh0_cml$AnalyticalContrastSE),
-  isTRUE(sh0_mml$ContrastIdentified),
-  is.finite(sh0_mml$AnalyticalContrastSE)
+  !isTRUE(sh0_mml$ContrastIdentified),
+  is.na(sh0_mml$AnalyticalContrastSE)
 )
 # Contrast SE shrinks monotonically as shared examinees increase from 4 to 16:
 se_4  <- tb_scr$AnalyticalContrastSE[tb_scr$BaseDesign == "P60_R6_share4_m2"  & tb_scr$Estimator == "CML"]

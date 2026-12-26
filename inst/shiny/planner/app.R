@@ -1,5 +1,5 @@
 # Unified MFRM Sample-Size & Rating-Design Planner (Shiny Application)
-# Powered by mfrmplanr (>= 0.2.0) and mfrmr (>= 0.4.0)
+# Powered by mfrmplanr (>= 0.3.1) and mfrmr (>= 0.4.7)
 
 for (pkg in c("mfrmplanr", "mfrmr", "shiny", "ggplot2", "plotly", "knitr")) {
   if (!requireNamespace(pkg, quietly = TRUE)) {
@@ -329,7 +329,7 @@ ui <- fluidPage(
         div(checkboxGroupInput(
           "methods",
           label_with_tip(
-            "Estimator (mfrmr >= 0.4.0)",
+            "Estimator (mfrmr >= 0.4.7)",
             "MML integrates over the examinee distribution; CML conditions on writer total scores (immune to cohort intake gaps); JML is joint estimation; JML_jeffreys applies Jeffreys bias reduction."
           ),
           choices = c("MML", "JML", "CML", "JML_jeffreys"),
@@ -560,7 +560,7 @@ ui <- fluidPage(
             tags$li(tags$strong("Logit: "), "Equal-interval measurement unit shared by examinee ability, rater severity, and criterion difficulty (~0.30 logits is roughly 0.25-0.35 rubric points near the center of a 5-point scale)."),
             tags$li(tags$strong("Topology: "), tags$code("spiral"), " / ", tags$code("balanced"), " connect all raters in one shared ring; ", tags$code("panel_share"), " splits raters into two panels linked by k double-marked examinees at fixed rating budget; ", tags$code("anchor"), " has all raters score k common benchmark examinees."),
             tags$li(tags$strong("Estimator: "), tags$code("MML"), " (recommended default for a single examinee cohort); ", tags$code("CML"), " (recommended when two panels score cohorts with different ability means); ", tags$code("JML_jeffreys"), " (bias-reduced joint scores); ", tags$code("JML"), " (unpenalized FACETS-style joint estimation; watch Scale Ratio in small samples)."),
-            tags$li(tags$strong("Key metrics: "), tags$code("Fiedler > 0"), " means all raters are connected (>= 0.30 = robust to a rater dropping out); ", tags$code("Person r^2"), " is squared correlation with true ability; ", tags$code("Scale Ratio ~ 1.00"), " confirms uninflated logit dispersion.")
+            tags$li(tags$strong("Key metrics: "), tags$code("Fiedler > 0"), " indicates connectivity. Inspect each rater removal to assess dropout risk. ", tags$code("Person r^2"), " is squared correlation with true ability; ", tags$code("Scale Ratio ~ 1.00"), " confirms uninflated logit dispersion.")
           )
         )
       ),
@@ -574,7 +574,7 @@ ui <- fluidPage(
           p(
             style = "color:#475569; font-size:0.9em; margin-bottom:8px;",
             tags$strong("How to read: "),
-            tags$code("Fiedler"), " measures graph link strength (> 0 = connected; < 0.15 = fragile if a rater drops out; >= 0.30 = robust). ",
+            tags$code("Fiedler"), " measures graph link strength. Check the rater removals for splits and unassigned examinees. ",
             "Probabilities below are fast heuristic prior forecasts; click ", tags$strong("Run Simulation"),
             " to evaluate actual Monte Carlo precision and update the Bayesian network."
           ),
@@ -644,7 +644,7 @@ ui <- fluidPage(
           plotlyOutput("tradeoffPlotly", height = "460px"),
           downloadButton("downloadPlot", "Download Publication PNG (300 dpi)", `data-planner-download` = "png"),
           hr(),
-          h4("Representative Replicate Diagnostic Wrapper (mfrmr >= 0.4.0)"),
+          h4("Representative Replicate Diagnostic Wrapper (mfrmr >= 0.4.7)"),
           div(
             class = "compact-row",
             div(uiOutput("repDesignUI")),
@@ -703,6 +703,7 @@ ui <- fluidPage(
           "Reproducible R Code",
           br(),
           h4("1. Standalone Reproducible R Script"),
+          uiOutput("completedScript"),
           p(
             style = "color:#475569; font-size:0.9em;",
             "Standalone script using 100% public ", tags$code("mfrmplanr"),
@@ -1016,23 +1017,24 @@ server <- function(input, output, session) {
   planned_cells <- function(p_vals = current_p_vals(), facets = extra_facets_df()) {
     p <- as.double(p_vals)
     r <- input$n_rater %||% 6L
-    k <- min(input$raters_per_person %||% 2L, r)
+    k <- input$raters_per_person %||% 2L
     tp <- input$topology %||% "spiral"
+    validate(need(tp == "crossed" || k <= r, "Select enough raters for the requested assignments."))
     assignments <- switch(tp,
       crossed = p * r,
       anchor = {
-        anchors <- pmin(input$anchor_persons %||% 6L, p)
+        anchors <- input$anchor_persons %||% 6L
+        p <- p[p >= anchors]
+        validate(need(length(p) > 0, "Reduce the anchor count or add examinees."))
         remaining <- p - anchors
         panel1 <- max(1L, floor(r / 2))
         panel2 <- max(1L, r - panel1)
-        anchors * r + ceiling(remaining / 2) * min(k, panel1) +
-          floor(remaining / 2) * min(k, panel2)
+        odd <- ceiling(p / 2) - ceiling(anchors / 2)
+        anchors * r + odd * min(k, panel1) + (remaining - odd) * min(k, panel2)
       },
       panel_share = {
         cb <- expand.grid(P = p, A = current_anchor_vals(p_vals), KEEP.OUT.ATTRS = FALSE)
-        cb$A <- pmin(cb$A, cb$P)
-        cb <- unique(cb)
-        cb$P * k
+        cb$P[cb$A <= cb$P] * k
       },
       p * k
     )
@@ -1041,13 +1043,15 @@ server <- function(input, output, session) {
   limit_message <- "Candidate exceeds 25,000 ratings/replicate. Reduce facet levels or use Reproducible R Code."
   check_panel_share_feasibility <- function(p_vals, n_r, k_r, a_vals) {
     n_r <- as.integer(n_r)
-    k_r <- min(as.integer(k_r), n_r)
+    k_r <- as.integer(k_r)
+    if (k_r > n_r) return("Select enough raters for the requested assignments.")
     if (n_r < 2L) return("Cross-panel sharing requires at least 2 raters.")
     n1 <- floor(n_r / 2)
     n2 <- n_r - n1
     for (p_i in as.integer(p_vals)) {
       for (a_raw in as.integer(a_vals)) {
-        a_i <- min(a_raw, p_i)
+        if (a_raw > p_i) next
+        a_i <- a_raw
         if (a_i > 0L && k_r < 2L) {
           return("Cross-panel sharing (shared k >= 1) requires at least 2 raters per examinee.")
         }
@@ -1369,12 +1373,15 @@ server <- function(input, output, session) {
   output$preAuditTable <- renderTable({
     comp <- current_comparison()
     risk <- predict_design_risk(comp)
+    removals <- lapply(comp$designs[risk$Design], function(d) audit_scoring_progress(d, d)$raters)
     data.frame(
       Design = risk$Design,
       Examinees = risk$Examinees,
       Raters = risk$Raters,
       Cells = risk$RatingCells,
       Fiedler = round(risk$FiedlerValue, 3),
+      `Raters whose loss splits the network` = vapply(removals, function(x) sum(x$ArticulationRisk), 0L),
+      `Max. unassigned after one loss` = vapply(removals, function(x) max(x$NewlyUnassigned), 0L),
       `P(Connected)` = sprintf("%.0f%%", 100 * risk$P_Connected),
       `P(StepSupport)` = sprintf("%.0f%%", 100 * risk$P_StepSupport),
       `P(Ready)` = sprintf("%.0f%%", 100 * risk$P_CalibrationReady),
@@ -1413,24 +1420,35 @@ server <- function(input, output, session) {
     }
   })
 
-  output$analyticalScreenTable <- renderTable({
+  ranking_targets <- reactive({
+    list(min_usable_rate = 0.90, min_person_r2 = input$target_rel %||% 0.80,
+         max_rater_rmse = input$target_rater_rmse %||% 0.20,
+         max_fair_rmse = if ("fair" %in% input$measurement_reports &&
+                             isTRUE(input$target_fair_rmse > 0)) input$target_fair_rmse)
+  })
+  screening_targets <- reactive({
+    t <- ranking_targets()
+    mfrmplanr:::planner_screen_targets(t$min_person_r2, t$max_rater_rmse,
+                                      if (panel_active()) input$panel_tol %||% 0.30)
+  })
+  preview_screen <- reactive({
     validate(need(length(input$methods) > 0L, "Select at least one estimator to compute analytical Fisher/Schur SEs."))
     comp <- current_comparison()
     pr <- current_params()
     k_top <- input$screen_top_k %||% 0L
-    sc <- screen_candidate_designs(
+    do.call(screen_candidate_designs, c(list(
       comparison = comp,
+      model = input$model %||% "RSM",
       params = pr,
       ability_sd = input$sd_person %||% 1.0,
       method = input$methods,
       criterion_contrasts = mfrmplanr:::planner_criterion_weights(criterion_pair()),
-      contrast_tolerance = if (panel_active()) (input$panel_tol %||% 0.30) else NULL,
       bias_target = selected_bias(),
-      min_usable_rate = 0.90,
-      min_person_r2 = input$target_rel %||% 0.80,
-      max_rater_rmse = input$target_rater_rmse %||% 0.20,
       top_k = if (is.finite(k_top) && k_top >= 1L) as.integer(k_top) else NULL
-    )$table
+    ), screening_targets()))
+  })
+  output$analyticalScreenTable <- renderTable({
+    sc <- preview_screen()$table
     out <- data.frame(
       Design = sc$Design,
       Cells = sc$RatingCells,
@@ -1456,15 +1474,10 @@ server <- function(input, output, session) {
   result <- reactiveVal(NULL)
   sim_res <- reactive({
     res <- req(result())
-    t_rel <- input$target_rel %||% 0.80
-    t_rrmse <- input$target_rater_rmse %||% 0.20
-    t_fair <- if ("fair" %in% input$measurement_reports && isTRUE((input$target_fair_rmse %||% 0) > 0)) {
-      input$target_fair_rmse
-    } else NULL
-    res$ranking <- summary(res$simulation, type = "ranking", min_usable_rate = 0.90,
-                           min_person_r2 = t_rel, max_rater_rmse = t_rrmse, max_fair_rmse = t_fair)
-    res$bn_post <- fit_bn_from_simulation(res$simulation, min_person_r2 = t_rel,
-                                          max_rater_rmse = t_rrmse)
+    targets <- ranking_targets()
+    res$ranking <- do.call(summary, c(list(object = res$simulation, type = "ranking"), targets))
+    res$bn_post <- fit_bn_from_simulation(res$simulation, min_person_r2 = targets$min_person_r2,
+                                          max_rater_rmse = targets$max_rater_rmse)
     res
   })
   running <- reactiveVal(FALSE)
@@ -1553,6 +1566,12 @@ server <- function(input, output, session) {
         halo_remedy = if ((input$halo_se_mode %||% "model") %in% c("bundle_sum", "testlet_mml")) input$halo_se_mode else "none",
         screen_top_k = if (isTRUE((input$screen_top_k %||% 0) >= 1)) as.integer(input$screen_top_k) else NULL
       )
+      run_targets <- ranking_targets()
+      run_script <- code_text()
+      if (!is.null(args$screen_top_k)) {
+        args$screen_targets <- screening_targets()
+        planned <- preview_screen()$filtered_comparison$designs
+      }
       if ("MML" %in% args$method) args$mml_population <- input$mml_population %||% "estimate"
 
       running(TRUE)
@@ -1562,6 +1581,10 @@ server <- function(input, output, session) {
         if (session$isClosed()) return()
         tryCatch({
           sim <- do.call(simulate_rating_designs, args)
+          if (!is.null(args$screen_top_k) && !identical(sim$analytical_screen$filtered_comparison$designs, planned))
+            stop("The simulated assignments differ from the analytical preview.")
+          sim$settings$ranking_targets <- run_targets
+          sim$settings$run_script <- run_script
           # Summarize here, outside the nested WebKit/Shiny render callbacks.
           res <- list(simulation = sim, bn_gen = bn_gen, base_comp = comp)
           if (!is.null(sim$bias_screen)) res$bias_report <- summary(sim, type = "bias")
@@ -1665,7 +1688,7 @@ server <- function(input, output, session) {
         class = "workload-box",
         "Inspect instant connectivity & Bayesian risk under ", tags$strong("Design Audit & BN Risk"),
         ", or click ", tags$strong("Run Simulation"),
-        " to evaluate Monte Carlo recovery via mfrmr (>= 0.4.0)."
+        " to evaluate Monte Carlo recovery via mfrmr (>= 0.4.7)."
       ))
     }
     res <- sim_res()
@@ -2053,11 +2076,20 @@ server <- function(input, output, session) {
       screen_top_k = if (isTRUE((input$screen_top_k %||% 0) >= 1)) as.integer(input$screen_top_k) else NULL,
       se_type = if (identical(input$halo_se_mode %||% "model", "cluster_adjusted")) "cluster_adjusted" else "model",
       halo_remedy = if ((input$halo_se_mode %||% "model") %in% c("bundle_sum", "testlet_mml")) input$halo_se_mode else "none",
-      target_fair_rmse = if ("fair" %in% input$measurement_reports && isTRUE((input$target_fair_rmse %||% 0) > 0)) input$target_fair_rmse else NULL,
+      target_fair_rmse = ranking_targets()$max_fair_rmse,
       seed = valid_seed()
     )
   }
 
+  output$completedScript <- renderUI({
+    saved <- req(result())$simulation$settings
+    script <- enc2utf8(paste0(saved$run_script, "\n"))
+    href <- paste0("data:text/plain;charset=utf-8,", utils::URLencode(script, reserved = TRUE, repeated = TRUE))
+    div(p(sprintf("Completed run with seed %s and %d replicates. This script retains the original targets.",
+                  saved$seed, saved$nsim)),
+        tags$a(class = "btn btn-default", href = href, download = "completed_plan.R",
+               "Download completed run (.R)"))
+  })
   output$scriptExport <- renderUI({
     # A static Pages site has no Shiny session route for downloads.
     code <- code_text()
@@ -2067,6 +2099,7 @@ server <- function(input, output, session) {
     tagList(
       div(
         class = "action-bar", style = "margin-bottom: 8px;",
+        tags$strong("Current sidebar settings"),
         tags$button(id = "copyCode", type = "button", class = "btn btn-default",
                     `data-copy-target` = "codeBlock", "Copy Script"),
         tags$a(id = "downloadCode", class = "btn btn-default", href = href,
@@ -2077,13 +2110,7 @@ server <- function(input, output, session) {
   })
 
   ademp_bundle <- reactive({
-    t_list <- list(
-      min_usable_rate = 0.90,
-      min_person_r2 = input$target_rel %||% 0.80,
-      max_person_rmse = NULL,
-      max_rater_rmse = input$target_rater_rmse %||% 0.20,
-      max_fair_rmse = NULL
-    )
+    t_list <- ranking_targets()
     use_completed <- !identical(input$ademp_stage %||% "auto", "prereg") && !is.null(result())
     if (use_completed) {
       sim <- result()$simulation
@@ -2135,6 +2162,11 @@ server <- function(input, output, session) {
       bias_target = selected_bias(),
       targets = t_list
     ))
+    if (isTRUE(input$screen_top_k >= 1)) {
+      sc <- preview_screen()
+      md <- paste(md, "Only these designs will enter the simulation:",
+                  paste(sc$selected_designs, collapse = ", "), sep = "\n\n")
+    }
     list(md = md, completed = FALSE, reps = as.integer(input$reps %||% 20L))
   })
 

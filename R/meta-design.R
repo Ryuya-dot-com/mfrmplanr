@@ -260,8 +260,6 @@ simulate_meta_design <- function(studies, nsim=100L, ipd_studies=nrow(studies),
       !scalar(spacing) || spacing<=0 || !is.numeric(limits) || length(limits)!=3L ||
       any(!is.finite(limits) | limits<2*spacing) || limits[3L]<=limits[1L])
     stop("Invalid simulation size, IPD subset, scale, prior, interval or integration grid.")
-  if (!requireNamespace("mfrmr",quietly=TRUE) || utils::packageVersion("mfrmr")<"0.4.0")
-    stop("Install mfrmr >= 0.4.0 for study-level calibration.")
   kind <- RNGkind()
   if (kind[2L]=="Box-Muller") stop("Use a restorable normal RNG, such as Inversion.")
   old_seed <- get0(".Random.seed",.GlobalEnv,inherits=FALSE)

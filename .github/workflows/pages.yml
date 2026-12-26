@@ -53,6 +53,7 @@ jobs:
             "mfrmr",
             repos = c("https://ryuya-dot-com.r-universe.dev", getOption("repos"))
           )
+          stopifnot(utils::packageVersion("mfrmr") >= "0.4.7")
           # Install mfrmplanr locally
           install.packages(".", repos = NULL, type = "source")
 
@@ -151,6 +152,14 @@ jobs:
 
           file.create(file.path("_site", ".nojekyll"))
 
+          # Verify the packaged webR engine independently of the native installation.
+          bundle <- list.files(mfrmr_dir, pattern = "\\.tgz$", full.names = TRUE)
+          stopifnot(length(bundle) == 1L)
+          unpack <- tempfile()
+          dir.create(unpack)
+          utils::untar(bundle, files = "mfrmr/DESCRIPTION", exdir = unpack)
+          info <- read.dcf(file.path(unpack, "mfrmr/DESCRIPTION"))
+          stopifnot(info[1, "Package"] == "mfrmr", package_version(info[1, "Version"]) >= "0.4.7")
           # 5. Strict verification before upload
           stopifnot(
             file.exists("_site/index.html"),

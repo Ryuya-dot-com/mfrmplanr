@@ -126,6 +126,12 @@ screen_candidate_designs <- function(comparison,
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
+  for (x in list(min_usable_rate, min_person_r2, max_person_rmse, max_rater_rmse)) {
+    if (!is.null(x) && (!is.numeric(x) || length(x) != 1L || !is.finite(x) || x < 0))
+      stop("Screening targets must be nonnegative finite scalars.", call. = FALSE)
+  }
+  if (any(c(min_usable_rate, min_person_r2) > 1))
+    stop("Minimum usable rate and person R-squared cannot exceed one.", call. = FALSE)
   if (length(comparison$person_anchors))
     stop("Analytical screening assumes free person abilities. Use simulate_rating_designs() for a benchmark plan.", call. = FALSE)
   if (!is.null(params)) {
@@ -488,7 +494,9 @@ screen_candidate_designs <- function(comparison,
           w_vec <- numeric(nrow(f_cov$cov))
           names(w_vec) <- rownames(f_cov$cov)
           w_vec[ids_c] <- w_c[ids_c]
-          null_leak <- if (ncol(f_cov$null_proj) > 0L) max(abs(crossprod(w_vec, f_cov$null_proj))) else 0
+          # A population prior alone does not support a within-person comparison.
+          null <- if (use_mml_cov) extract_facet_cov(dec_cml, f_c)$null_proj else f_cov$null_proj
+          null_leak <- if (ncol(null)) max(abs(crossprod(w_vec / max(abs(w_vec)), null))) else 0
           ct_oks[c_k] <- null_leak < 1e-6
           v_c <- as.double(crossprod(w_vec, f_cov$cov %*% w_vec))
           ct_ses[c_k] <- if (ct_oks[c_k] && is.finite(v_c) && v_c >= 0) jml_scale * sqrt(v_c) else NA_real_
@@ -601,7 +609,7 @@ screen_candidate_designs <- function(comparison,
       selected_designs = selected_base,
       filtered_comparison = subset_candidate_designs(comparison, selected_base),
       settings = list(
-        model = model, method = methods, quad_points = as.integer(quad_points),
+        model = model, step_facet = resolved_step_facet, method = methods, quad_points = as.integer(quad_points),
         interval_level = interval_level, contrast_tolerance = contrast_tolerance,
         min_usable_rate = min_usable_rate, min_person_r2 = min_person_r2,
         max_person_rmse = max_person_rmse, max_rater_rmse = max_rater_rmse,

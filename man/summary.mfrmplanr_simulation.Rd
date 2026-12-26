@@ -287,7 +287,7 @@ Print returns the original object invisibly. No model is refitted.}
 \seealso{\code{\link{simulate_rating_designs}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.4.0") {
+    utils::packageVersion("mfrmr") >= "0.4.7") {
   design <- create_rating_design(24, 3, c("A", "B"))
   sim <- simulate_rating_designs(
     compare_rating_designs(list(planned = design)),

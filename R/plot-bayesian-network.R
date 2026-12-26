@@ -23,6 +23,12 @@ compute_dag_layout <- function(nodes, edges) {
   data.frame(Node = nodes, X = x_coord, Y = y_coord, Layer = depth[nodes], stringsAsFactors = FALSE)
 }
 
+# Plotly omits GeomLabel. Move its text clear of the nodes and edges.
+planner_bn_label <- function(interactive, ..., vjust = 0.5, nudge_y = 0.32, linewidth = 0.25) {
+  if (isTRUE(interactive)) return(ggplot2::geom_text(..., nudge_y = nudge_y))
+  ggplot2::geom_label(..., vjust = vjust, linewidth = linewidth, fill = "white")
+}
+
 plot.mfrmplanr_bn_generator <- function(x, y = NULL,
                                         palette = c("okabe_ito", "viridis", "monochrome"),
                                         base_size = 11,
@@ -95,11 +101,11 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
         colour = "#666666", linewidth = 0.7,
         arrow = grid::arrow(length = grid::unit(7, "pt"), type = "closed")
       ) +
-      ggplot2::geom_label(
+      planner_bn_label(interactive,
         data = ed,
         ggplot2::aes(x = xm, y = ym, label = EdgeLabel),
         inherit.aes = FALSE,
-        size = 3.0, fill = "white", colour = "#333333", label.size = 0.15
+        size = 3.0, colour = "#333333", linewidth = 0.15, nudge_y = 0.10
       )
   }
 
@@ -111,8 +117,8 @@ plot.mfrmplanr_bn_generator <- function(x, y = NULL,
 
   p <- p +
     ggplot2::geom_point(ggplot2::aes(colour = Role), size = 9) +
-    ggplot2::geom_label(ggplot2::aes(label = Label, colour = Role),
-                        vjust = -0.55, size = 3.2, fill = "white", show.legend = FALSE) +
+    planner_bn_label(interactive, ggplot2::aes(label = Label, colour = Role),
+                     vjust = -0.55, size = 3.2, show.legend = FALSE) +
     ggplot2::scale_colour_manual(values = cols) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.45, 0.45), y = range(lay$Y) + c(-0.50, 0.60)) +
     ggplot2::labs(x = NULL, y = NULL, colour = NULL) +
@@ -223,8 +229,8 @@ plot.mfrmplanr_bn_risk <- function(x, y = NULL,
 
   p <- p +
     ggplot2::geom_point(ggplot2::aes(colour = Stage), size = 9.5) +
-    ggplot2::geom_label(ggplot2::aes(label = TopState, colour = Stage),
-                        vjust = -0.48, size = 3.0, fill = "white", show.legend = FALSE) +
+    planner_bn_label(interactive, ggplot2::aes(label = TopState, colour = Stage),
+                     vjust = -0.48, size = 3.0, show.legend = FALSE) +
     ggplot2::scale_colour_manual(values = cols) +
     ggplot2::expand_limits(x = range(lay$X) + c(-0.5, 0.5), y = range(lay$Y) + c(-0.55, 0.68)) +
     ggplot2::labs(x = NULL, y = NULL, colour = NULL) +

@@ -62,7 +62,7 @@ and rates and bounds on the 0 to 1 scale.}
 \seealso{\code{\link{simulate_rating_designs}}, \code{\link{plot_representative_fit}}}
 \examples{
 if (requireNamespace("mfrmr", quietly = TRUE) &&
-    utils::packageVersion("mfrmr") >= "0.4.0" &&
+    utils::packageVersion("mfrmr") >= "0.4.7" &&
     requireNamespace("ggplot2", quietly = TRUE)) {
   design <- create_rating_design(24, 3, c("A", "B"))
   sim <- simulate_rating_designs(

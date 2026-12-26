@@ -16,17 +16,74 @@ mfrmplanr_palette <- function(n, palette = c("okabe_ito", "viridis", "monochrome
   grDevices::grey.colors(n, start = 0.15, end = 0.72)
 }
 
+# Keep mappings on the editable widget. Plotly must evaluate any added
+# traces before the HTML renderer can omit R formulas from its copy.
+planner_plotly_renderer <- function(build) {
+  force(build)
+  function(widget) {
+    if (is.function(build)) widget <- build(widget)
+    if (length(widget$x$attrs)) {
+      widget$x$attrs <- lapply(widget$x$attrs, function(layer) {
+        if (inherits(layer, "plotly_eval")) {
+          layer[vapply(layer, inherits, logical(1), "formula")] <- NULL
+        }
+        layer
+      })
+    }
+    widget
+  }
+}
+
+# ggplotly drops text justification and leaves panel-edge anchors at
+# +/-Inf. Preserve vertical placement and keep those labels inside the panel.
+planner_text_positions <- function(w, p) {
+  labels <- do.call(rbind, lapply(ggplot2::ggplot_build(p)$data, function(d) {
+    if (all(c("label", "vjust") %in% names(d)) && is.numeric(d$vjust))
+      d[c("label", "vjust")]
+  }))
+  for (i in seq_along(w$x$data)) {
+    tr <- w$x$data[[i]]
+    if (!identical(tr$mode, "text") || !is.numeric(tr$x) || !length(tr$x)) next
+    axis <- if (is.null(tr$xaxis)) "xaxis" else sub("^x", "xaxis", tr$xaxis)
+    limits <- w$x$layout[[axis]]$range
+    if (!is.numeric(limits) || length(limits) != 2L || !all(is.finite(limits)) || diff(limits) <= 0) next
+    tr$x[tr$x == -Inf] <- limits[1L] + .01 * diff(limits)
+    tr$x[tr$x == Inf] <- limits[2L] - .01 * diff(limits)
+    v <- if (is.null(labels)) .5 else labels$vjust[match(tr$text, labels$label)]
+    v[is.na(v)] <- .5
+    vertical <- ifelse(v < .5, "top", ifelse(v > .5, "bottom", "middle"))
+    fraction <- (tr$x - limits[1L]) / diff(limits)
+    horizontal <- ifelse(fraction < .25, "right", ifelse(fraction > .75, "left", "center"))
+    tr$textposition <- paste(vertical, horizontal)
+    w$x$data[[i]] <- tr
+  }
+  w
+}
+
 mfrmplanr_to_plotly <- function(p, tooltip = NULL) {
   if (!requireNamespace("plotly", quietly = TRUE)) {
     stop("Install the optional 'plotly' package for `interactive = TRUE`.", call. = FALSE)
   }
   notes <- attr(p, "mfrmplanr_notes")
   if (is.null(notes)) notes <- attr(p, "mfrm_notes")
-  w <- if (is.null(tooltip)) {
-    suppressWarnings(plotly::ggplotly(p))
-  } else {
-    suppressWarnings(plotly::ggplotly(p, tooltip = tooltip))
+  # Layers are reference objects. Override the geom on a child of each
+  # label layer so the caller's static plot keeps its boxed labels.
+  boxed <- vapply(p$layers, function(layer) inherits(layer$geom, "GeomLabel"), logical(1))
+  if (any(boxed)) {
+    p$layers[boxed] <- lapply(p$layers[boxed], function(layer) {
+      ggplot2::ggproto(NULL, layer, geom = ggplot2::GeomText)
+    })
   }
+  w <- if (is.null(tooltip)) {
+    plotly::ggplotly(p)
+  } else {
+    plotly::ggplotly(p, tooltip = tooltip)
+  }
+  if (any(boxed) || any(vapply(w$x$data, function(tr)
+      identical(tr$mode, "text") && is.numeric(tr$x) && any(is.infinite(tr$x)), logical(1)))) {
+    w <- planner_text_positions(w, p)
+  }
+  w$preRenderHook <- planner_plotly_renderer(w$preRenderHook)
   # Deduplicate faceted ggplotly legend entries such as "(MML,1)"
   seen <- character()
   for (i in seq_along(w$x$data)) {
@@ -50,10 +107,6 @@ build_theoretical_mfrm_fit <- function(design_df, thresholds, rater_severity,
                                        criterion_difficulty = NULL, facet_effects = NULL,
                                        model = c("RSM", "PCM"), step_facet = NULL,
                                        rating_min = 0L) {
-  if (!requireNamespace("mfrmr", quietly = TRUE) ||
-      utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("Theoretical MFRM information curves require 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   model <- match.arg(model)
   context_facets <- setdiff(names(design_df), c("Person", "Rater"))
   all_facets <- c("Rater", context_facets)
@@ -144,10 +197,6 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs().", call. = FALSE)
   }
-  if (!requireNamespace("mfrmr", quietly = TRUE) ||
-      utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("`plot_design_information()` requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   if (!requireNamespace("ggplot2", quietly = TRUE)) {
     stop("Install 'ggplot2' to plot design information.", call. = FALSE)
   }
@@ -206,10 +255,6 @@ plot_design_information <- function(comparison, design = NULL, fit = NULL,
 fit_design_replicate <- function(simulation, design = NULL, replicate = 1L) {
   if (!inherits(simulation, "mfrmplanr_simulation")) {
     stop("`simulation` must be an 'mfrmplanr_simulation' result.", call. = FALSE)
-  }
-  if (!requireNamespace("mfrmr", quietly = TRUE) ||
-      utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("`fit_design_replicate()` requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
   }
   designs <- simulation$comparison$designs
   if (is.null(design)) design <- names(designs)[1L]
@@ -442,10 +487,6 @@ plot_representative_fit <- function(x, design = NULL, replicate = 1L,
                                     d_study_grid = NULL,
                                     palette = c("okabe_ito", "viridis", "monochrome"),
                                     base_size = 11, interactive = FALSE, ...) {
-  if (!requireNamespace("mfrmr", quietly = TRUE) ||
-      utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("`plot_representative_fit()` requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   type <- match.arg(type)
   palette <- match.arg(palette)
 

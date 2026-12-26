@@ -119,7 +119,9 @@ rank_rating_designs <- function(object,
     stop("Supply `cut` (numeric threshold) when setting `min_cut_accuracy`.", call. = FALSE)
   }
   cut_tbl <- if (!is.null(cut)) {
-    summarize_cut_decisions(object, cuts = as.numeric(cut)[1L], scale = cut_scale)
+    if (!is.numeric(cut) || length(cut) != 1L || !is.finite(cut))
+      stop("Ranking requires one finite cut. Use type = 'decisions' for multiple cuts.", call. = FALSE)
+    summarize_cut_decisions(object, cuts = cut, scale = cut_scale)
   } else NULL
 
   s <- object$summary
@@ -265,7 +267,7 @@ rank_rating_designs <- function(object,
 
     if (!is.null(max_rater_rmse) && fixed[i]) {
       if (is.null(min_person_r2) && is.null(max_person_rmse) && is.null(max_fair_rmse) &&
-          !isFALSE(ov$WithinBudget[i]) && !isFALSE(ov$WithinRaterLimit[i])) {
+          is.null(min_cut_accuracy) && is.null(min_fair_coverage) && pass) {
         tier <- "Not applicable"
         pass <- FALSE
         decision_txt <- "All rater severities fixed"

@@ -21,7 +21,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
                                     halo_remedy = c("none", "bundle_sum", "testlet_mml"),
                                     testlet_facets = NULL,
                                     screen_top_k = NULL,
-                                    leave_one_out = c("none", "shared", "person")) {
+                                    leave_one_out = c("none", "shared", "person"),
+                                    screen_targets = NULL) {
   leave_one_out <- match.arg(leave_one_out)
   residual_pca <- match.arg(residual_pca)
   se_type <- match.arg(se_type)
@@ -68,9 +69,6 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   if (length(person_anchors)) {
     if (any(methods != "JML") || halo_remedy != "none")
       stop("Fixed script abilities require ordinary RSM/PCM JML on the original rating scale.", call. = FALSE)
-    if (!engine_supports_person_anchors())
-      stop("Fixed script abilities require an mfrmr build with person anchors. ",
-           "Install the development/0.4.0-fixed-abilities branch.", call. = FALSE)
   }
   if (se_type == "sandwich" && !all(methods == "MML")) {
     stop("`se_type = 'sandwich'` requires `method = 'MML'`; use `se_type = 'cluster_adjusted'` for CML or JML.",
@@ -92,18 +90,19 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     if (!("MML" %in% methods)) {
       stop("`halo_remedy = 'testlet_mml'` requires `'MML'` in `method`.", call. = FALSE)
     }
-    if (!requireNamespace("mfrmr", quietly = TRUE) ||
-        !("fit_mfrm_testlet" %in% getNamespaceExports("mfrmr"))) {
-      stop("`halo_remedy = 'testlet_mml'` requires 'mfrmr' (>= 0.4.1) with `fit_mfrm_testlet()`.",
-           call. = FALSE)
-    }
+  }
+  if (!is.null(screen_targets)) {
+    valid <- c("min_usable_rate", "min_person_r2", "max_person_rmse", "max_rater_rmse", "contrast_tolerance")
+    if (is.null(screen_top_k) || !is.list(screen_targets) || is.null(names(screen_targets)) ||
+        anyDuplicated(names(screen_targets)) || !all(names(screen_targets) %in% valid))
+      stop("Use a named list of screening thresholds with `screen_top_k`.", call. = FALSE)
   }
   analytical_screen <- NULL
   if (!is.null(screen_top_k)) {
     if (!whole_number(screen_top_k) || screen_top_k < 1L) {
       stop("`screen_top_k` must be NULL or a positive whole number.", call. = FALSE)
     }
-    analytical_screen <- screen_candidate_designs(
+    analytical_screen <- do.call(screen_candidate_designs, c(list(
       comparison = comparison,
       thresholds = thresholds,
       rater_severity = rater_severity,
@@ -121,7 +120,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       bias_target = bias_target,
       interval_level = interval_level,
       top_k = as.integer(screen_top_k)
-    )
+    ), screen_targets))
+    analytical_screen$candidates <- comparison
     comparison <- analytical_screen$filtered_comparison
     filt_comb <- do.call(rbind, unname(comparison$designs))
     if (!is.null(names(ability_mean)) && all(unique(filt_comb$Person) %in% names(ability_mean))) {
@@ -333,10 +333,6 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       stop("Specify rater_contrasts or criterion_contrasts for leave_one_out.", call. = FALSE)
     if (!all(methods %in% c("CML","JML","MML")) || se_type != "model" || halo_remedy != "none")
       stop("Deletion checks require ordinary CML, JML or MML, model SEs and halo_remedy = 'none'.", call. = FALSE)
-    if (!requireNamespace("mfrmr", quietly = TRUE) ||
-        !"mfrm_contrasts" %in% getNamespaceExports("mfrmr") ||
-        !"leave_one_out" %in% names(formals(getExportedValue("mfrmr","mfrm_contrasts"))))
-      stop("Install an mfrmr build with leave_one_out support in mfrm_contrasts().", call. = FALSE)
   }
   if (anyDuplicated(names(contrasts))) stop("Give every contrast a distinct name across facets.", call. = FALSE)
   contrast_facets <- stats::setNames(c(rep("Rater", length(rater_contrasts)),
@@ -398,19 +394,14 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       comparison$audits[[j]]$examinees, names(person_anchors))
   }, logical(1))
   incomp <- !allow_partial & overview$IncompleteAssignments != 0L
-  jml_contrasts <- if (length(contrasts) && "JML" %in% methods &&
-      requireNamespace("mfrmr", quietly = TRUE) && "mfrm_contrasts" %in% getNamespaceExports("mfrmr"))
-    getExportedValue("mfrmr", "mfrm_contrasts")
-  eligible <- !incomp & (!disconn | !is.null(jml_contrasts))
+  # Disconnected panels can support specific differences without a common score scale.
+  audit_methods <- if (length(contrasts)) {
+    intersect(methods, c("JML", if (se_type == "model" && halo_remedy == "none") c("MML", "CML")))
+  }
+  eligible <- !incomp & (!disconn | length(audit_methods) > 0L)
   excluded <- ifelse(disconn & incomp, "disconnected_and_incomplete_rubric",
                      ifelse(disconn, "disconnected",
                             ifelse(incomp, "incomplete_rubric", "not_attempted")))
-
-  if (any(eligible) &&
-      (!requireNamespace("mfrmr", quietly = TRUE) ||
-       utils::packageVersion("mfrmr") < "0.4.0")) {
-    stop("Simulation requires 'mfrmr' version 0.4.0 or later.", call. = FALSE)
-  }
 
   bias_null <- candidate_observed <- candidate_scores <- dropped <- NULL
   randomization <- NULL
@@ -599,7 +590,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
   conditions$RaterDropoutProbability <- rater_dropout
   conditions$AssignmentSource <- "supplied_design"
   task_elig <- vapply(tasks, function(tk) {
-    eligible[tk$design_idx] && (!disconn[tk$design_idx] || tk$method == "JML")
+    eligible[tk$design_idx] && (!disconn[tk$design_idx] || tk$method %in% audit_methods)
   }, logical(1))
   conditions$ObservedRatingCells <- ifelse(
     task_elig & is.null(bn_risk) & cell_missing == 0 & rater_dropout == 0,
@@ -640,7 +631,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     design_person_idx <- match(design_people, people)
     design_raters <- unique(design$Rater)
     elig_j <- task_elig[t_idx]
-    audit_contrasts <- method_i == "JML" && !is.null(jml_contrasts)
+    audit_contrasts <- method_i %in% audit_methods
     excl_j <- excluded[j]
 
     results <- data.frame(
@@ -662,7 +653,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       PersonsEvaluated = 0L, RatersEvaluated = 0L,
       PartialPersonRMSE = NA_real_, RaterUsable = NA,
       PersonStatus = "not_attempted", RaterStatus = "not_attempted",
-      Usable = NA, Status = excl_j,
+      Usable = NA, Status = excl_j, FailedStage = NA_character_,
       Reason = "", PersonRMSE = NA_real_, RaterRMSE = NA_real_,
       PersonR2 = NA_real_, PartialPersonR2 = NA_real_, ScaleRatio = NA_real_,
       stringsAsFactors = FALSE
@@ -735,7 +726,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       }
       tb$IntervalBasis <- if (se_type == "sandwich") "sandwich_covariance" else
         if (se_type == "cluster_adjusted") "cluster_adjusted_covariance" else
-        if (audit_contrasts) "target_specific_JML" else
+        if (audit_contrasts) paste0("target_specific_", method_i) else
         if (method_i == "JML") "legacy_JML_covariance_only" else "model_covariance"
       tb$Converged <- FALSE
       tb$Level <- interval_level
@@ -749,6 +740,9 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       }, integer(1))
       tb$SharedPersons <- unname(planned_sh[tb$Contrast])
       tb$JMLInformativeSharedPersons <- NA_integer_
+      tb$WithinPersonSupport <- NA
+      tb$ComparedPersons <- NA_integer_
+      tb$LinkBasis <- NA_character_
       tb
     } else NULL
 
@@ -850,7 +844,7 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
       overview_comp = overview$Components[j],
       is_linked_plan = !disconn[j],
       audit_contrasts = audit_contrasts,
-      has_jml_contrasts = !is.null(jml_contrasts), leave_one_out = leave_one_out,
+      leave_one_out = leave_one_out,
       rater_panel = rater_panel, rater_severity = rater_severity,
       ability_mean_vec = ability_mean_vec, ability_sd = ability_sd,
       all_complete = all_complete,
@@ -1014,7 +1008,8 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     rater_panel = rater_panel, rater_mean = rater_mean_gen, rater_sd = rater_sd_gen,
     se_type = se_type, halo_remedy = halo_remedy,
     verify_quadrature = if (halo_remedy == "testlet_mml") TRUE,
-    testlet_facets = resolved_testlet_facets, screen_top_k = screen_top_k
+    testlet_facets = resolved_testlet_facets, screen_top_k = screen_top_k,
+    screen_targets = screen_targets
   )
 
   output <- structure(list(
@@ -1054,7 +1049,11 @@ simulate_rating_designs <- function(comparison, thresholds, rater_severity,
     output$specification$evaluation$leave_one_out <- leave_one_out
     output$influence <- influence
   }
-  if (!is.null(jml_contrasts))
+  if (!is.null(analytical_screen)) output$specification$screening <- analytical_screen$settings
+  if (keep_diagnostics && halo_remedy != "testlet_mml")
+    output$specification$evaluation$diagnostic_methods <- c(standard = "plugin", Post = "posterior")
+  if (length(audit_methods)) output$specification$evaluation$target_specific <- audit_methods
+  if ("JML" %in% audit_methods)
     output$specification$evaluation$jml_contrast_gate <- "target_specific_JML_and_full_step_support"
   if (!is.null(bias_target)) output$specification$evaluation$bias_target <- bias_target
   output
@@ -1367,9 +1366,6 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   n_ct <- length(ctx$contrasts)
   person_keys <- paste0("Person:", ctx$design_people)
   rater_keys <- paste0("Rater:", ctx$design_raters)
-  jml_contrasts <- if (isTRUE(ctx$has_jml_contrasts)) {
-    getExportedValue("mfrmr", "mfrm_contrasts")
-  } else NULL
 
   use_bundle <- identical(ctx$halo_remedy, "bundle_sum")
   use_testlet <- identical(ctx$halo_remedy, "testlet_mml") && identical(ctx$method_i, "MML")
@@ -1398,8 +1394,8 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
   fit_n_rows <- nrow(fit_design)
   fit_ctx_facets <- setdiff(fit_facets, "Rater")
 
-  engine_std <- function(data_arg, matrix_arg, anchors_arg) {
-    mfrmr::mfrm_batch_fit(
+  engine_std <- function(data_arg, matrix_arg, anchors_arg, ids) {
+    fits <- mfrmr::mfrm_batch_fit(
       data_arg, person = "Person", facets = fit_facets,
       score = "Score", score_matrix = matrix_arg,
       model = ctx$model, method = ctx$method_i, person_score = ctx$person_score,
@@ -1409,15 +1405,22 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       population_formula = if (ctx$method_i == "MML") ctx$population$formula,
       population_sd = if (ctx$method_i == "MML") ctx$population$sd,
       rating_min = fit_rmin, rating_max = fit_rmax,
-      threads = ctx$inner_threads, return_fits = TRUE
+      threads = ctx$inner_threads, return_fits = TRUE,
+      replicate_id = ids, on_error = "record"
     )
+    status <- attr(fits, "status")
+    if (!identical(status$ReplicateID, as.character(ids)) || !identical(names(fits), status$ReplicateID))
+      stop("Batch results do not match requested replicate IDs.", call. = FALSE)
+    for (i in which(!is.na(status$FailedStage)))
+      attr(fits[[i]], "failed_stage") <- status$FailedStage[i]
+    fits
   }
   engine <- if (!use_testlet) {
     engine_std
   } else {
     batch_tst_fn <- getExportedValue("mfrmr", "mfrm_testlet_batch_fit")
     single_tst_fn <- getExportedValue("mfrmr", "fit_mfrm_testlet")
-    function(data_arg, matrix_arg, anchors_arg) {
+    function(data_arg, matrix_arg, anchors_arg, ids) {
       if (!is.null(matrix_arg)) {
         return(batch_tst_fn(
           data = data_arg, score_matrix = matrix_arg,
@@ -1449,17 +1452,17 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     }
   }
 
-  refit_local <- function(score_mat, obs_mat, eng_fn = engine) {
+  refit_local <- function(score_mat, obs_mat, ids = payload$replicate_ids, eng_fn = engine) {
     m <- ncol(score_mat)
     comp_b <- rep.int(ctx$overview_comp, m)
     link_b <- rep.int(ctx$is_linked_plan, m)
     if (is.null(obs_mat)) {
-      return(list(fits = eng_fn(fit_design, score_mat, ctx$planned_anchor_df),
+      return(list(fits = eng_fn(fit_design, score_mat, ctx$planned_anchor_df, ids),
                   components = comp_b, linked = link_b, batch_start = rep.int(1L, m)))
     }
     complete <- colSums(obs_mat) == fit_n_rows
     if (all(complete)) {
-      return(list(fits = eng_fn(fit_design, score_mat, ctx$planned_anchor_df),
+      return(list(fits = eng_fn(fit_design, score_mat, ctx$planned_anchor_df, ids),
                   components = comp_b, linked = link_b, batch_start = rep.int(1L, m)))
     }
     realized <- lapply(seq_len(m), function(b) {
@@ -1487,9 +1490,9 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     if (any(valid)) {
       if (all(complete[valid])) {
         batch_start[valid] <- which(valid)[1L]
-        out[valid] <- eng_fn(fit_design, score_mat[, valid, drop = FALSE], ctx$planned_anchor_df)
+        out[valid] <- eng_fn(fit_design, score_mat[, valid, drop = FALSE], ctx$planned_anchor_df, ids[valid])
       } else if (is.null(ctx$rater_anchors) && is.null(ctx$person_anchors)) {
-        out[valid] <- eng_fn(realized[valid], NULL, NULL)
+        out[valid] <- eng_fn(realized[valid], NULL, NULL, ids[valid])
       } else {
         for (b in which(valid)) {
           anchors <- planning_anchor_table(realized[[b]], ctx$person_anchors, ctx$rater_anchors)
@@ -1499,7 +1502,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
           if (origins_conflict) {
             out[[b]] <- structure(list(message = "incompatible_observed_anchor_origins", call = NULL),
                                   class = c("mfrmplanr_design_error", "error", "condition"))
-          } else out[[b]] <- eng_fn(realized[b], NULL, anchors)[[1L]]
+          } else out[[b]] <- eng_fn(realized[b], NULL, anchors, ids[b])[[1L]]
         }
       }
     }
@@ -1516,7 +1519,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
     batch_start <- rep.int(NA_integer_, m)
     for (b in seq_len(m)) {
       obs_b <- if (!is.null(obs_mat)) obs_mat[, b, drop = FALSE] else NULL
-      one <- tryCatch(suppressWarnings(refit_local(score_mat[, b, drop = FALSE], obs_b, eng_fn = eng_fn)), error = identity)
+      one <- tryCatch(suppressWarnings(refit_local(score_mat[, b, drop = FALSE], obs_b, payload$replicate_ids[b], eng_fn = eng_fn)), error = identity)
       if (inherits(one, "error")) {
         fits[[b]] <- one
       } else {
@@ -1709,6 +1712,7 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       msg <- if (inherits(fit, "error")) conditionMessage(fit) else as.character(fit$error)
       if (!is.null(ci_list)) ci_list$Reason[indices_ci] <- msg
       res_list$Status[b] <- "fit_error"
+      res_list$FailedStage[b] <- attr(fit, "failed_stage") %||% "fit"
       if (!is.null(ctx$reference_plan)) {
         res_list$FairStatus[b] <- "fit_error"
         res_list$FairReason[b] <- msg
@@ -1787,10 +1791,10 @@ run_simulation_chunk <- function(ctx, payload, report_stage = NULL) {
       if (ctx$audit_contrasts && (miss_step == 0L ||
           (length(ctx$person_anchors) && ctx$rating_max - ctx$rating_min == 1L))) {
         ci_sub <- list2DF(lapply(ci_list, `[`, indices_ci))
-        obs_jml <- if (use_bundle) {
+        obs_model <- if (use_bundle) {
           if (is.null(fit_obs_batch)) fit_design else fit_design[fit_obs_batch[, b], , drop = FALSE]
         } else obs_df
-        ci_eval <- evaluate_jml_contrasts(fit, ctx$contrasts, ci_sub, obs_jml, jml_contrasts)
+        ci_eval <- evaluate_model_contrasts(fit, ctx$contrasts, ci_sub, obs_model)
         if (ctx$se_type == "cluster_adjusted" && deff_b > 1.0) {
           ok_c <- which(ci_eval$Provided & is.finite(ci_eval$SE) & is.finite(ci_eval$Estimate))
           if (length(ok_c)) {

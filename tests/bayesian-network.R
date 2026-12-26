@@ -86,6 +86,16 @@ if (requireNamespace("ggplot2", quietly = TRUE)) {
     w <- plot(bn_rsk, evidence = list(CalibrationReady = "not_ready"), comparison = comp_r,
               interactive = TRUE)
     stopifnot(is.null(w$x$layout$title), identical(attr(w, "mfrmplanr_notes"), notes))
+    # Unsupported label layers used to leave the interactive graph unlabelled.
+    text_labels <- function(widget) {
+      traces <- widget$preRenderHook(widget)$x$data
+      text <- unlist(lapply(traces, function(tr) if (identical(tr$mode, "text")) tr$text))
+      sort(gsub("<br */?>", "\n", unname(text)))
+    }
+    edge_labels <- sprintf("%.2f", c(edges$weight, rep(.40, 3), rep(-.15, 3)))
+    stopifnot(identical(text_labels(w), sort(pr$data$TopState)),
+              identical(text_labels(plot(bn_gen, interactive = TRUE)),
+                        sort(c(pg$data$Label, edge_labels))))
   }
   ggplot2::ggplot_build(pg)
   ggplot2::ggplot_build(pr)

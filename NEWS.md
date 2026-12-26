@@ -1,3 +1,31 @@
+# mfrmplanr 0.3.1
+
+* Requires mfrmr 0.4.7 or later and lpSolve. The engine is required at load time.
+* Interactive plots keep their mappings for editing in R. Rendering omits
+  already evaluated R formulas from the browser data, preventing JSON
+  warnings in the planner and exported HTML widgets.
+* Interactive Bayesian networks show node labels, generating weights and
+  risk forecasts as text. Static plots retain their boxed labels.
+* Interactive D-study frontiers retain target and allocation labels from
+  the static plot. Diagnostic labels are preserved in the same way.
+* MML plug-in and posterior fit statistics are saved separately. Older results
+  are unchanged. Rerun affected MML diagnostics from the original ratings if
+  both columns contained posterior values.
+* Ordinary model-based contrasts now use the engine's individual decisions
+  for MML and CML as well as JML. A supported within-panel difference can
+  have an interval even when a between-panel difference is withheld.
+* `compare_pair_designs()` audits fixed-pair speaking schedules and observed
+  records. It separates rater workload from rating counts.
+* Analytical selection accepts `screen_targets`. The planner applies the same
+  design selection and Fair Average thresholds to execution and reporting.
+  Direct preregistration now defaults to a standard normal MML population.
+* Assignment constraints follow IDs. A constrained fallback searches for
+  connected assignments when the initial margins fail. Grid exclusions,
+  observed rubric coverage and the consequences of losing each rater are visible.
+* Intervention plans distinguish requested and realized counts. Two-group
+  Monte Carlo results include method-specific denominators and reasons for
+  unavailable tests. Paired projections support analytical calculations only.
+
 # mfrmplanr 0.3.0.9010
 
 * New random-testlet simulations verify quadrature in both batch and

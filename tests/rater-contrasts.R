@@ -60,7 +60,7 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
  disconnected<-d[as.character(d$Rater)==rep(c('a','b','c'),length.out=40)[match(d$Person,unique(d$Person))],]
  a$comparison<-compare_rating_designs(list(disconnected=disconnected))
  x<-do.call(simulate_rating_designs,a)
- stopifnot(all(x$contrast_intervals$Status=='disconnected'),
-  summary(x,type='contrasts')$Planned==2,summary(x,type='contrasts')$Attempted==0,
+ stopifnot(all(!x$contrast_intervals$Provided), all(!x$replicates$Usable),
+  summary(x,type='contrasts')$Planned==2,summary(x,type='contrasts')$Attempted==2,
   is.na(summary(x,type='contrasts')$ConditionalCoverage))
 }

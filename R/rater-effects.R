@@ -73,9 +73,6 @@ simulate_rater_effects <- function(comparison,
   if (!inherits(comparison, "mfrmplanr_designs")) {
     stop("`comparison` must come from compare_rating_designs() or create_candidate_grid().", call. = FALSE)
   }
-  if (!requireNamespace("mfrmr", quietly = TRUE) || utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("`simulate_rater_effects()` requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   fit_models <- unique(vapply(fit_models, match.arg, character(1), choices = c("RSM", "PCM_Rater", "GMFRM")))
   method <- match.arg(method, c("MML", "JML"))
   if (!whole_number(n_cat) || n_cat < 3L) stop("`n_cat` must be an integer >= 3.", call. = FALSE)
@@ -315,9 +312,6 @@ simulate_drift_design <- function(n_waves = 4L,
     stop("`maxit` must be an integer between 5 and 300.", call. = FALSE)
   }
   maxit <- as.integer(maxit)
-  if (!requireNamespace("mfrmr", quietly = TRUE) || utils::packageVersion("mfrmr") < "0.4.0") {
-    stop("`simulate_drift_design()` requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-  }
   for (nm in c("n_waves", "examinees_per_wave", "n_raters", "raters_per_examinee", "n_criteria", "n_cat", "nsim")) {
     val <- get(nm, inherits = FALSE)
     if (!whole_number(val) || val < 1L) stop("`", nm, "` must be a positive whole number.", call. = FALSE)

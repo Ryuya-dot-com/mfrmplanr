@@ -60,9 +60,13 @@ suggest_bridge_assignments(planned_design,
 \arguments{
   \item{n_examinees, n_raters}{Positive integers giving examinee and rater counts.}
   \item{raters_per_examinee}{Scalar or per-examinee integer vector of rater counts.}
-  \item{rater_capacity}{Optional integer vector of upper workload limits per rater.}
+  \item{rater_capacity}{Upper limits on distinct examinees per rater. Named vectors must cover
+  every ID exactly once. Unnamed vectors follow r1 through the last rater for
+  optimization and first appearance in the plan for bridge recommendations.}
   \item{criteria, extra_facets}{Optional criterion character vector and named list of additional facets.}
-  \item{allowed_raters}{Optional logical \code{n_examinees x n_raters} matrix of permitted pairs.}
+  \item{allowed_raters}{Optional logical \code{n_examinees x n_raters} matrix of permitted pairs.
+  Named dimensions are matched to all person or rater IDs. Unnamed dimensions
+  follow numeric suffix order starting at p1 and r1.}
   \item{criterion}{Optimality criterion for Laplacian design search or greedy bridge selection.}
   \item{person_anchors}{Known script abilities, named by planned Person ID.
   A single candidate comparison supplies its stored values by default.}
@@ -91,6 +95,17 @@ metadata in \code{attr(, "optimization")}. \code{create_multi_panel_design()} re
 a list with \code{recommendations}, \code{augmented_design}, \code{before}, and \code{after}.
 }
 \details{
+If greedy margins fail, a binary assignment model with network flow
+searches for a connected allocation within capacity and eligibility limits.
+Only proven infeasibility is reported as such. Swap optimization is heuristic.
+
+Progress counts a pair once it has any recorded rating. CompletedCells counts
+distinct planned cells matched on all assignment columns and is missing when
+context columns are absent. ObservedRows and score means include additional
+ratings by known participants. Unknown IDs and nonnumeric scores are rejected.
+ComponentsAfterRemoval and NewlyUnassigned describe each rater's removal from
+the observed network, excluding isolated examinees from the component count.
+
 With fixed scripts, the progress audit profiles out only free person effects
 when computing relative contrast standard errors. Each distinct script--rater
 pair has unit information. A rating of a fixed script contributes directly

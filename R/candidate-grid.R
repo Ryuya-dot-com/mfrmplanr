@@ -22,6 +22,9 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
   k_vals <- check_pos_vec(raters_per_examinee, "raters_per_examinee")
   a_vals <- check_pos_vec(anchor_examinees, "anchor_examinees", allow_zero = TRUE)
 
+  if (!is.null(connected) && (!is.logical(connected) || length(connected) != 1L || is.na(connected)))
+    stop("`connected` must be TRUE, FALSE or NULL.", call. = FALSE)
+  excluded <- list()
   rows <- list()
   designs <- list()
   for (tp in topology) {
@@ -38,8 +41,8 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
     for (i in seq_len(nrow(combos))) {
       p_i <- combos$P[i]
       r_i <- combos$R[i]
-      k_i <- if (tp == "crossed") r_i else min(combos$K[i], r_i)
-      a_i <- if (tp %in% c("anchor", "panel_share")) min(combos$A[i], p_i) else NA_integer_
+      k_i <- if (tp == "crossed") r_i else combos$K[i]
+      a_i <- if (tp %in% c("anchor", "panel_share")) combos$A[i] else NA_integer_
       conn_i <- if (!is.null(connected)) isTRUE(connected) else {
         if (tp == "anchor") (r_i == 1L || a_i > 0L) else
         if (tp == "panel_share") (r_i >= 2L && a_i > 0L && k_i >= 2L && as.double(p_i) * (k_i - 1L) >= r_i - 1L) else
@@ -52,8 +55,7 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
         panel_share = sprintf("P%d_R%d_share%d_m%d", p_i, r_i, a_i, k_i),
         sprintf("P%d_R%d_%s%d", p_i, r_i, tp, k_i)
       )
-      if (label %in% names(designs)) next
-      d <- create_rating_design(
+      d <- tryCatch(create_rating_design(
         n_examinees = p_i,
         n_raters = r_i,
         criteria = criteria,
@@ -64,7 +66,12 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
         extra_facets = extra_facets,
         topology = tp,
         anchor_examinees = if (tp %in% c("anchor", "panel_share")) a_i else NULL
-      )
+      ), error = identity)
+      if (inherits(d, "error")) {
+        excluded[[label]] <- data.frame(Design = label, Examinees = p_i, Raters = r_i,
+          Topology = tp, RatersPerExaminee = k_i, AnchorExaminees = a_i, Reason = conditionMessage(d))
+        next
+      }
       designs[[label]] <- d
       rows[[length(rows) + 1L]] <- data.frame(
         Design = label,
@@ -78,6 +85,8 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
       )
     }
   }
+  if (!length(designs)) stop("No candidate was built. ", excluded[[1L]]$Reason, call. = FALSE)
+  if (length(excluded)) warning("Skipped candidate combinations. See excluded_grid.", call. = FALSE)
   comp <- compare_rating_designs(
     designs,
     budget = budget,
@@ -86,6 +95,7 @@ create_candidate_grid <- function(n_examinees, n_raters, criteria = NULL,
     network = network,
     rater_panels = rater_panels, person_anchors = person_anchors, rater_contrasts = rater_contrasts
   )
+  comp$excluded_grid <- do.call(rbind, unname(excluded))
   comp$grid_spec <- do.call(rbind, rows)
   comp
 }

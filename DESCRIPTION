@@ -1,6 +1,6 @@
 Package: mfrmplanr
 Title: Rating Assignment and Sample-Size Planning for Many-Facet Measurement
-Version: 0.3.0.9010
+Version: 0.3.1
 Authors@R:
     person("Ryuya", "Komuro", , "ryuya.komuro.c4@tohoku.ac.jp",
            role = c("aut", "cre", "cph"))
@@ -16,9 +16,9 @@ Description: Creates, audits, and compares candidate scoring assignments across
 License: MIT + file LICENSE
 Encoding: UTF-8
 Depends: R (>= 4.1)
-Imports: grDevices, graphics, grid, parallel, stats, utils
-Suggests: mfrmr (>= 0.4.0), ggplot2 (>= 3.5.0), shiny (>= 1.10.0), plotly,
-    knitr, kableExtra, later, promises, lpSolve, Matrix
+Imports: mfrmr (>= 0.4.7), lpSolve, grDevices, graphics, grid, parallel, stats, utils
+Suggests: ggplot2 (>= 3.5.0), shiny (>= 1.10.0), plotly,
+    knitr, kableExtra, later, promises, Matrix
 Enhances: bnlearn
 Remotes: Ryuya-dot-com/mfrmr
 URL: https://ryuya-dot-com.github.io/mfrmplanr/,

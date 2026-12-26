@@ -23,6 +23,9 @@ compare_rating_designs <- function(designs, budget = NULL,
     }
   }
 
+  if (any(vapply(designs, function(d) all(c("RatingID", "Group", "Activity", "Task", "Person",
+                                             "Rater", "Criterion") %in% names(d)), logical(1))))
+    stop("Use compare_pair_designs() for fixed-pair schedules.", call. = FALSE)
   first_df <- designs[[1L]]
   if (!is.data.frame(first_df) || !nrow(first_df) || anyDuplicated(names(first_df)) ||
       !all(c("Person", "Rater") %in% names(first_df))) {
@@ -215,10 +218,7 @@ compute_design_network_metrics <- function(cells, pairs, people, raters,
   n_nodes <- n_person + n_rater
   panels_sub <- if (!is.null(rater_panels)) rater_panels[intersect(names(rater_panels), raters)] else NULL
 
-  # Delegate to mfrmr (>= 0.4.0) when panel resistance is requested or graph is moderate/large
-  if ((!is.null(rater_panels) || n_nodes > 256L) &&
-      requireNamespace("mfrmr", quietly = TRUE) &&
-      utils::packageVersion("mfrmr") >= "0.4.0") {
+  if (!is.null(rater_panels) || n_nodes > 256L) {
     probe <- cells
     probe$.mfrmplanr_dummy_score <- rep(c(0L, 1L), length.out = nrow(probe))
     conn <- tryCatch(
@@ -274,6 +274,7 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
                                       required_criteria = NULL, script_facets = NULL,
                                       min_shared = 0L, require_connected = FALSE) {
   type <- match.arg(type)
+  if (length(list(...))) stop("Unused arguments. Set budget at construction and use type = 'budget' for an audit.", call. = FALSE)
   budget <- type == "budget"
   if (!budget && (!missing(rater_capacity) || !missing(allowed_raters) ||
                   !missing(required_criteria) || !missing(script_facets) ||
@@ -286,7 +287,6 @@ summary.mfrmplanr_designs <- function(object, ..., type = c("overview", "additio
       stop("Use type = 'additional' for an additional-rating comparison.", call. = FALSE)
     return(object$overview)
   }
-  if (length(list(...))) stop("Unused rating-design arguments.", call. = FALSE)
   if (budget) {
     if (!is.null(pair) || !missing(calibration_reps) || !missing(calibration_seed))
       stop("Use type = 'additional' for a preselected pair or calibration refits.", call. = FALSE)

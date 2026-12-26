@@ -59,7 +59,7 @@ plan_intervention_power(n_per_group = c(30L, 60L, 120L),
   \item{panel_confounded}{Logical; \code{TRUE} when groups or waves are scored by distinct rater panels linked only through \code{bridge_examinees}.}
   \item{bridge_examinees}{Integer vector of cross-panel shared examinee counts when \code{panel_confounded = TRUE}.}
   \item{alpha, target_power}{Two-sided significance level and target statistical power.}
-  \item{nsim, seed}{Optional Monte Carlo replication count (\code{0L} for instant analytical calculation) and integer seed.}
+  \item{nsim, seed}{Optional Monte Carlo replication count (\code{0L} for instant analytical calculation) and integer seed. Positive replication counts require two independent groups.}
   \item{x}{An \code{"mfrmplanr_intervention_power"} object.}
   \item{digits}{Decimal digits to print.}
   \item{...}{Unused additional arguments.}
@@ -69,6 +69,13 @@ plan_intervention_power(n_per_group = c(30L, 60L, 120L),
 \code{plan_intervention_power()} returns an \code{"mfrmplanr_intervention_power"} object
 containing analytical variance decompositions, power, minimum required \code{NPerGroup} under the same two-sided noncentral t calculation and panel allocation rule,
 and optional Monte Carlo comparisons of two-stage EAP/FairM tests vs. one-stage MML latent regression. Analytical power approximates a latent group contrast under the specified variance decomposition. The two-stage tests on estimated scores have their own simulated rejection rates.
+RequestedBridgeExaminees and RequestedRaters record inputs. BridgeExaminees
+and Raters describe the current allocation, and BridgeAtRequiredN uses the
+required sample size. The \code{monte_carlo_runs} table retains each method,
+condition, replicate, p-value and status. \code{monte_carlo_counts} gives
+planned, attempted, converged, ready, testable and rejected counts. Conditional
+power uses testable runs. RejectedPerPlanned includes all scheduled draws.
+The settings include the seed used for the complete grid.
 }
 \examples{
 grid <- create_candidate_grid(

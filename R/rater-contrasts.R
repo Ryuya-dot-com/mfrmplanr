@@ -52,7 +52,7 @@ rater_contrast_interval <- function(coefficients, covariance, weights, truth, le
   out
 }
 
-evaluate_jml_contrasts <- function(fit, contrasts, rows, observed, evaluate) {
+evaluate_model_contrasts <- function(fit, contrasts, rows, observed) {
   for (facet in unique(rows$Facet)) {
     idx <- which(rows$Facet == facet)
     weights <- lapply(contrasts[rows$Contrast[idx]], function(w) w[w != 0])
@@ -61,7 +61,7 @@ evaluate_jml_contrasts <- function(fit, contrasts, rows, observed, evaluate) {
     rows$Reason[idx[!present]] <- "A nonzero-weight level has no observed ratings."
     idx <- idx[present]
     if (!length(idx)) next
-    report <- tryCatch(evaluate(fit, weights[present], facet = facet, level = rows$Level[1L])$estimates,
+    report <- tryCatch(mfrm_contrasts(fit, weights[present], facet = facet, level = rows$Level[1L])$estimates,
                        error = identity)
     if (inherits(report, "error")) {
       rows$Status[idx] <- "contrast_error"
@@ -69,7 +69,9 @@ evaluate_jml_contrasts <- function(fit, contrasts, rows, observed, evaluate) {
       next
     }
     report <- report[match(rows$Contrast[idx], report$Contrast), , drop = FALSE]
-    fields <- c("Status", "Estimate", "SE", "Lower", "Upper", "SharedPersons", "JMLInformativeSharedPersons")
+    fields <- c("Status", "Estimate", "SE", "Lower", "Upper", "SharedPersons",
+                "JMLInformativeSharedPersons", "WithinPersonSupport", "ComparedPersons", "LinkBasis")
+    fields <- intersect(fields, names(report))
     rows[idx, fields] <- report[fields]
     provided <- report$Status == "provided"
     invalid <- provided & !(is.finite(report$Lower) & is.finite(report$Upper))
@@ -151,7 +153,7 @@ check_cml_contrast_bridge <- function(obs_df, scores_vec, weights, rating_min, r
     comp_raters <- obs_raters[comp_idx]
     if (any(comp_raters %in% anc)) next
     w_comp <- sum(weights[intersect(names(weights), comp_raters)])
-    if (abs(w_comp) > 1e-10) return(FALSE)
+    if (abs(w_comp) / max(abs(weights)) > 1e-10) return(FALSE)
   }
   TRUE
 }
@@ -216,6 +218,7 @@ summarize_rater_contrasts <- function(rows, tolerance = NULL) {
       Estimated = if ("Estimate" %in% names(r)) sum(is.finite(r$Estimate)) else NA_integer_,
       IntervalBasis = if (is.null(r$IntervalBasis)) "unrecorded" else r$IntervalBasis[1L],
       JMLVerifiedProvided = if (identical(r$IntervalBasis[1L], "target_specific_JML")) sum(provided) else NA_integer_,
+      PopulationLinked = sum(grepl("population_assumption_linked", r$Status)),
       Unidentified = sum(r$Status == "unidentified_contrast", na.rm = TRUE),
       NoFiniteMLE = sum(r$Status == "no_finite_contrast_mle", na.rm = TRUE),
       Provided = sum(provided), Covered = sum(covered),

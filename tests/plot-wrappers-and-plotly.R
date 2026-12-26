@@ -69,5 +69,49 @@ if (requireNamespace("ggplot2", quietly = TRUE) &&
     ply_s <- plot(sim, metric = "person_r2", x_axis = "rating_cells", interactive = TRUE)
     ply_w <- plot_representative_fit(fit1, type = "wright", interactive = TRUE)
     stopifnot(inherits(ply_d, "plotly"), inherits(ply_s, "plotly"), inherits(ply_w, "plotly"))
+
+    # Render the same widget twice. Its R mappings remain available for edits.
+    for (w in list(ply_d, ply_s, ply_w)) {
+      original <- w$x$attrs
+      reference <- plotly::plotly_build(w)
+      rendered <- w$preRenderHook(w)
+      stopifnot(identical(w$x$attrs, original),
+                identical(rendered$x$data, reference$x$data),
+                identical(rendered$x$layout, reference$x$layout),
+                identical(rendered$x$data, w$preRenderHook(w)$x$data))
+      for (i in seq_along(reference$x$attrs)) {
+        layer <- reference$x$attrs[[i]]
+        if (inherits(layer, "plotly_eval"))
+          layer[vapply(layer, inherits, logical(1), "formula")] <- NULL
+        stopifnot(identical(rendered$x$attrs[[i]], layer))
+      }
+    }
+    edited <- plotly::layout(ply_s, title = "Revised comparison")
+    edited <- plotly::add_trace(edited, data = data.frame(cost = c(100, 150), r2 = c(.7, .8)),
+      x = ~cost, y = ~r2, type = "scatter", mode = "markers", name = "Reference", inherit = FALSE)
+    rendered <- edited$preRenderHook(edited)
+    added <- tail(rendered$x$data, 1L)[[1L]]
+    stopifnot(identical(added$name, "Reference"),
+              identical(as.numeric(added$x), c(100, 150)),
+              identical(as.numeric(added$y), c(.7, .8)),
+              "Revised comparison" %in% unlist(rendered$x$layout$title),
+              inherits(tail(edited$x$attrs, 1L)[[1L]]$x, "formula"))
+
+    # Check labels supplied by engines that show target attainment. A text
+    # string with an infinite panel-edge coordinate disappears in the browser.
+    front <- plot_representative_fit(fit1, type = "dstudy_frontier",
+      d_study_grid = expand.grid(Rater = 1:7, Criterion = 2:5))
+    if (all(c("Allocation", "Met", "Key") %in% names(front$data))) {
+      static <- ggplot2::ggplot_build(front)$data
+      labels <- unlist(lapply(static, function(layer) layer$label), use.names = FALSE)
+      stopifnot(any(grepl("Target", labels)), any(labels %in% front$data$Allocation))
+      widget <- mfrmplanr:::mfrmplanr_to_plotly(front)
+      text <- Filter(function(tr) identical(tr$mode, "text"), widget$preRenderHook(widget)$x$data)
+      stopifnot(identical(sort(unlist(lapply(text, function(tr) tr$text), use.names = FALSE)),
+                          sort(labels)),
+                all(vapply(text, function(tr) all(is.finite(tr$x) & is.finite(tr$y)), logical(1))),
+                any(vapply(front$layers, function(layer) inherits(layer$geom, "GeomLabel"), logical(1))),
+                identical(ggplot2::ggplot_build(front)$data, static))
+    }
   }
 }

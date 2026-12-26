@@ -2,7 +2,6 @@
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 5L)
 scope <- args[1]
-if (scope == "quick") .libPaths(args[2], include.site = FALSE)
 verify <- function(pkg, lib, version) {
   path <- getNamespaceInfo(loadNamespace(pkg), "path")
   stopifnot(identical(normalizePath(path), normalizePath(file.path(lib, pkg))),
@@ -12,7 +11,7 @@ verify <- function(pkg, lib, version) {
 cat(R.version.string, R.version$platform, "\n")
 verify("mfrmplanr", args[2], args[3])
 library(mfrmplanr)
-if (scope != "quick") verify("mfrmr", args[4], args[5])
+verify("mfrmr", args[4], args[5])
 pdf(NULL)
 passed <- failed <- 0L
 check <- function(label, expr) {

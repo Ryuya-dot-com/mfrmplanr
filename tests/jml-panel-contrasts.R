@@ -12,7 +12,8 @@ if (requireNamespace("mfrmr", quietly = TRUE) && "mfrm_contrasts" %in% getNamesp
     planned <- sim$contrast_intervals
     rows <- planned[planned$Design == design & planned$Replicate == replicate, ]
     cols <- c("Contrast", "Status", "Estimate", "SE", "Lower", "Upper",
-              "SharedPersons", "JMLInformativeSharedPersons")
+              "SharedPersons", "JMLInformativeSharedPersons", "LinkBasis")
+    cols <- intersect(cols, names(direct))
     stopifnot(isTRUE(all.equal(rows[cols], direct[cols], check.attributes = FALSE, tolerance = 1e-8)))
   }
   args$comparison <- compare_rating_designs(list(sparse = create_rating_design(40, 4, c("A", "B", "C"))))
@@ -27,15 +28,19 @@ if (requireNamespace("mfrmr", quietly = TRUE) && "mfrm_contrasts" %in% getNamesp
                         Criterion = c("A", "B", "C"), stringsAsFactors = FALSE)
   panels <- panels[(panels$Person <= "p20") == (panels$Rater %in% c("r1", "r2")), ]
   args$comparison <- compare_rating_designs(list(separate = panels))
-  args$method <- c("JML", "MML")
+  args$method <- c("JML", "MML", "CML")
   separate <- do.call(simulate_rating_designs, args)
-  for (i in 1:3) compare_replay(separate, "separate [JML]", i)
+  for (design in unique(separate$contrast_intervals$Design))
+    for (i in 1:3) compare_replay(separate, design, i)
   rates <- summary(separate, type = "contrasts")
   between <- subset(rates, Design == "separate [JML]" & Contrast == "between")
   within <- subset(rates, Design == "separate [JML]" & Contrast == "within")
   stopifnot(between$Planned == 3L, between$Attempted == 3L, between$Provided == 0L,
             is.na(between$ConditionalCoverage), between$ProvidedAndCoveredRate == 0,
-            within$Provided == 3L, all(rates$Attempted[rates$Design == "separate [MML]"] == 0L),
+            within$Provided == 3L, all(rates$Attempted == 3L),
+            all(rates$Provided[rates$Contrast == "within"] == 3L),
+            all(rates$Provided[rates$Contrast == "between"] == 0L),
+            all(!subset(separate$contrast_intervals, Design == "separate [MML]" & Contrast == "between")$WithinPersonSupport),
             all(is.na(separate$replicates$PersonRMSE)), all(is.na(separate$replicates$RaterRMSE)),
             all(subset(separate$contrast_intervals, Design == "separate [JML]" & Contrast == "between")$Status ==
                   "unidentified_contrast"))

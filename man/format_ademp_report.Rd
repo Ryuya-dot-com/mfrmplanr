@@ -11,7 +11,7 @@ report from \code{mfrmplanr_simulation}).
 }
 \usage{
 format_ademp_report(x, params = NULL, methods = "MML",
-                    model = c("RSM", "PCM"), mml_population = "estimate",
+                    model = c("RSM", "PCM"), mml_population = "fixed_standard_normal",
                     mml_fixed_sd = NULL, ability_mean = 0, ability_sd = 1,
                     rater_panel = c("fixed", "random"), nsim = 100L,
                     seed = NULL, bn_model = NULL, bn_risk = NULL,
@@ -40,7 +40,9 @@ stored specification and provenance directly.}
 logits passed to \code{summary(x, type = "contrasts", tolerance = ...)}.}
 \item{targets}{Named list of ranking thresholds (\code{min_usable_rate},
 \code{min_person_r2}, \code{max_person_rmse}, \code{max_rater_rmse},
-\code{max_fair_rmse}).}
+\code{max_fair_rmse}). If omitted for a completed interactive run, the
+original ranking targets are read from the saved settings. Explicit changes
+are labelled as a revised ranking.}
 \item{title}{Optional custom Markdown heading.}
 \item{...}{Unused.}
 }

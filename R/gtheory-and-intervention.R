@@ -259,6 +259,12 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
   # cross-panel linking error (plus optional Monte Carlo comparison of 2-stage
   # EAP / FairM t-tests vs 1-stage MML latent regression via population_formula).
   design_type <- match.arg(design_type)
+  if (!whole_number(nsim) || nsim < 0L || nsim > .Machine$integer.max)
+    stop("Supply a nonnegative integer nsim.", call. = FALSE)
+  if (nsim > 0 && design_type != "two_group")
+    stop("Monte Carlo tests currently support two_group only. Use nsim = 0 for paired projections.", call. = FALSE)
+  if (nsim > 0 && (!whole_number(seed) || seed < 0 || seed > .Machine$integer.max))
+    stop("Supply a nonnegative integer seed.", call. = FALSE)
   if (!is.numeric(n_per_group) || !length(n_per_group) || any(!is.finite(n_per_group)) ||
       any(n_per_group < 4 | n_per_group != trunc(n_per_group))) {
     stop("`n_per_group` must contain integers >= 4.", call. = FALSE)
@@ -430,7 +436,9 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
       NPerGroup = Ng,
       Tasks = nt,
       RatersPerExaminee = mr,
-      BridgeExaminees = br,
+      RequestedBridgeExaminees = br, BridgeExaminees = min(br, 2L * Ng),
+      BridgeAtRequiredN = if (is.finite(req_n)) min(br, 2L * req_n) else NA_real_,
+      RequestedRaters = Rn, Raters = if (panel_confounded) max(2L * mr, Rn) else Rn,
       TrueEffectD = effect_size,
       ObservedEffectD = d_attenuated,
       SE_GroupDiff = se_diff,
@@ -450,11 +458,8 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
 
   # Optional Monte Carlo verification comparing Two-Stage EAP, Two-Stage FairM,
   # and One-Stage MML Latent Regression (`population_formula = ~ Group`)!
-  mc_tbl <- NULL
-  if (whole_number(nsim) && nsim >= 1L && design_type == "two_group") {
-    if (!requireNamespace("mfrmr", quietly = TRUE) || utils::packageVersion("mfrmr") < "0.4.0") {
-      stop("Monte Carlo verification (`nsim >= 1`) requires 'mfrmr' (>= 0.4.0).", call. = FALSE)
-    }
+  mc_tbl <- mc_runs <- mc_counts <- NULL
+  if (nsim >= 1L) {
     old_seed <- if (exists(".Random.seed", envir = globalenv(), inherits = FALSE)) {
       get(".Random.seed", envir = globalenv(), inherits = FALSE)
     } else NULL
@@ -471,16 +476,14 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
       mr <- tbl$RatersPerExaminee[idx]
       br <- tbl$BridgeExaminees[idx]
       P_tot <- 2L * Ng
-      Rn <- max(if (panel_confounded) 2L * mr else mr, as.integer(n_raters))
+      Rn <- tbl$Raters[idx]
       tp_use <- if (panel_confounded) "panel_share" else "spiral"
-      if (panel_confounded && br == 0L) {
-        return(data.frame(
-          NPerGroup = Ng, Tasks = nt, RatersPerExaminee = mr, BridgeExaminees = br,
-          MC_Bias_EAP = NA_real_, MC_Bias_LatentReg = NA_real_,
-          MC_Power_EAP = NA_real_, MC_Power_FairM = NA_real_, MC_Power_LatentReg = NA_real_,
-          stringsAsFactors = FALSE
-        ))
-      }
+      runs <- data.frame(Condition = idx, Replicate = rep(seq_len(nsim), 3L),
+                         Method = rep(c("EAP", "FairM", "LatentReg"), each = nsim),
+                         Attempted = FALSE, Converged = FALSE, Ready = FALSE,
+                         Estimate = NA_real_, PValue = NA_real_, Reason = "no_panel_link")
+      if (panel_confounded && br == 0L) return(runs)
+      runs$Attempted <- TRUE
       extra_f <- if (nt > 1L) list(Task = paste0("T", seq_len(nt))) else NULL
       d_roster <- create_rating_design(
         n_examinees = P_tot, n_raters = Rn,
@@ -506,9 +509,19 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
       c_dif <- stats::setNames(seq(-0.25, 0.25, length.out = length(c_ids)), c_ids)
       c_dif <- c_dif - mean(c_dif)
 
-      est_eap <- numeric(nsim); p_eap <- numeric(nsim)
-      p_fair <- numeric(nsim)
-      est_lat <- numeric(nsim); p_lat <- numeric(nsim)
+      compare_scores <- function(v) {
+        if (length(v) != P_tot || any(!is.finite(v))) stop("incomplete_scores")
+        test <- stats::t.test(v[grp_vec == 1L], v[grp_vec == 0L])
+        c(unname(diff(rev(test$estimate))), test$p.value)
+      }
+      group_test <- function(fit) {
+        b <- unname(fit$population$coefficients["Group"])
+        row <- fit$population$table
+        i <- match("Group", row$Term)
+        se <- if (sd_person_rater > 0 || sd_person_task > 0) row$SandwichSE[i] else row$ModelSE[i]
+        if (!isTRUE(is.finite(b) && is.finite(se) && se > 0)) stop("group_effect_or_se_unavailable")
+        c(b, 2 * stats::pnorm(-abs(b / se)))
+      }
 
       p_row_idx <- match(d_roster$Person, p_ids)
       r_row_idx <- match(d_roster$Rater, r_ids)
@@ -544,20 +557,7 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
         fit_2s <- tryCatch(suppressWarnings(mfrmr::fit_mfrm(
           dat_i, person = "Person", facets = facets_fit, score = "Score",
           model = "RSM", method = "MML", rating_min = 1L, rating_max = as.integer(n_cat)
-        )), error = function(e) NULL)
-        if (!is.null(fit_2s)) {
-          m_p <- match(p_ids, fit_2s$person$Person)
-          eap_v <- fit_2s$person$Estimate[m_p]
-          tt_e <- stats::t.test(eap_v[grp_vec == 1L], eap_v[grp_vec == 0L])
-          est_eap[rep_i] <- unname(diff(rev(tt_e$estimate)))
-          p_eap[rep_i] <- tt_e$p.value
-          fm_v <- fit_2s$person$FairM[m_p]
-          if (all(is.finite(fm_v))) {
-            p_fair[rep_i] <- stats::t.test(fm_v[grp_vec == 1L], fm_v[grp_vec == 0L])$p.value
-          } else p_fair[rep_i] <- NA_real_
-        } else {
-          est_eap[rep_i] <- p_eap[rep_i] <- p_fair[rep_i] <- NA_real_
-        }
+        )), error = identity)
 
         # 2. One-stage MML Latent Regression (`population_formula = ~ Group`)
         fit_1s <- tryCatch(suppressWarnings(mfrmr::fit_mfrm(
@@ -565,44 +565,73 @@ plan_intervention_power <- function(n_per_group = c(30L, 60L, 120L),
           model = "RSM", method = "MML",
           population_formula = ~ Group, person_data = person_df, person_id = "Person",
           rating_min = 1L, rating_max = as.integer(n_cat)
-        )), error = function(e) NULL)
-        if (!is.null(fit_1s) && !is.null(fit_1s$population$coefficients) &&
-            "Group" %in% names(fit_1s$population$coefficients)) {
-          b_g <- unname(fit_1s$population$coefficients["Group"])
-          ptbl <- fit_1s$population$table
-          se_g <- NA_real_
-          if (is.data.frame(ptbl) && "Group" %in% ptbl$Term) {
-            r_g <- match("Group", ptbl$Term)
-            use_sw <- (sd_person_rater > 0 || sd_person_task > 0) && is.finite(ptbl$SandwichSE[r_g])
-            se_g <- if (use_sw) ptbl$SandwichSE[r_g] else ptbl$ModelSE[r_g]
+        )), error = identity)
+        for (i in rep_i + (0:2) * nsim) {
+          method <- runs$Method[i]
+          fit <- if (method == "LatentReg") fit_1s else fit_2s
+          if (inherits(fit, "error")) {
+            runs$Reason[i] <- conditionMessage(fit)
+            next
           }
-          est_lat[rep_i] <- b_g
-          p_lat[rep_i] <- if (is.finite(se_g) && se_g > 0) 2 * stats::pnorm(-abs(b_g / se_g)) else NA_real_
-        } else {
-          est_lat[rep_i] <- p_lat[rep_i] <- NA_real_
+          runs$Converged[i] <- isTRUE(fit$converged)
+          runs$Ready[i] <- runs$Converged[i] && isTRUE(fit$readiness$ready)
+          if (!runs$Ready[i]) {
+            runs$Reason[i] <- paste(c("inference_not_ready", fit$readiness$reason_codes), collapse = " | ")
+            next
+          }
+          result <- tryCatch({
+            if (method == "LatentReg") group_test(fit) else {
+              j <- match(p_ids, fit$person$Person)
+              compare_scores(if (method == "EAP") fit$person$Estimate[j] else fit$person$FairM[j])
+            }
+          }, error = identity)
+          if (inherits(result, "error")) {
+            runs$Reason[i] <- conditionMessage(result)
+          } else if (length(result) != 2L || !all(is.finite(result))) {
+            runs$Reason[i] <- "test_unavailable"
+          } else {
+            runs$Estimate[i] <- result[1]
+            runs$PValue[i] <- result[2]
+            runs$Reason[i] <- "tested"
+          }
         }
       }
-
-      data.frame(
-        NPerGroup = Ng, Tasks = nt, RatersPerExaminee = mr, BridgeExaminees = br,
-        MC_Bias_EAP = mean(est_eap - delta_logit, na.rm = TRUE),
-        MC_Bias_LatentReg = mean(est_lat - delta_logit, na.rm = TRUE),
-        MC_Power_EAP = mean(p_eap < alpha, na.rm = TRUE),
-        MC_Power_FairM = mean(p_fair < alpha, na.rm = TRUE),
-        MC_Power_LatentReg = mean(p_lat < alpha, na.rm = TRUE),
-        stringsAsFactors = FALSE
-      )
+      runs
     })
-    mc_tbl <- do.call(rbind, mc_rows)
+    mc_runs <- do.call(rbind, mc_rows)
+    mc_runs$Rejected <- mc_runs$PValue < alpha
+    mc_counts <- do.call(rbind, lapply(split(mc_runs, list(mc_runs$Method, mc_runs$Condition)), function(r) {
+      tested <- sum(is.finite(r$PValue))
+      rejected <- sum(r$Rejected, na.rm = TRUE)
+      p <- if (tested) rejected / tested else NA_real_
+      data.frame(Condition = r$Condition[1], Method = r$Method[1], Planned = nrow(r),
+                 Attempted = sum(r$Attempted), Converged = sum(r$Converged), Ready = sum(r$Ready),
+                 Testable = tested, Rejected = rejected, ConditionalPower = p,
+                 MCSE = if (tested > 1L) sqrt(p * (1-p) / tested) else NA_real_,
+                 RejectedPerPlanned = rejected / nrow(r))
+    }))
+    rownames(mc_counts) <- NULL
+    mc_tbl <- tbl[c("NPerGroup", "Tasks", "RatersPerExaminee", "BridgeExaminees",
+                    "RequestedBridgeExaminees", "Raters")]
+    mc_tbl$Condition <- seq_len(nrow(tbl))
+    for (method in c("EAP", "FairM", "LatentReg")) {
+      counts <- mc_counts[mc_counts$Method == method, ]
+      mc_tbl[[paste0("MC_Power_", method)]] <- counts$ConditionalPower[match(mc_tbl$Condition, counts$Condition)]
+      if (method != "FairM")
+        mc_tbl[[paste0("MC_Bias_", method)]] <- vapply(mc_rows, function(r)
+          finite_mean(r$Estimate[r$Method == method] - delta_logit), numeric(1))
+    }
   }
 
   structure(
     list(
       summary = tbl,
-      monte_carlo = mc_tbl,
+      monte_carlo = mc_tbl, monte_carlo_counts = mc_counts, monte_carlo_runs = mc_runs,
       settings = list(
         design_type = design_type, effect_size = effect_size, delta_logit = delta_logit,
-        alpha = alpha, target_power = target_power, panel_confounded = panel_confounded
+        alpha = alpha, target_power = target_power, panel_confounded = panel_confounded,
+        nsim = nsim, seed = seed, n_criteria = n_criteria, n_cat = n_cat, ability_sd = ability_sd,
+        sd_person_task = sd_person_task, sd_person_rater = sd_person_rater, sd_rater = sd_rater
       )
     ),
     class = "mfrmplanr_intervention_power"

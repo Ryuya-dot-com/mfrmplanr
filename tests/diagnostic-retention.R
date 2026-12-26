@@ -65,7 +65,7 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
  stopifnot(nrow(by_design)==2, all(by_design$PlannedValues==6))
  # Extraction preserves missing planned levels.
  f<-mfrmr::fit_mfrm(transform(mfrmr::load_mfrmr_data('example_core')),person='Person',facets=c('Rater','Criterion'),score='Score')
- actual<-mfrmr::diagnose_mfrm(f)
+ actual<-mfrmr::diagnose_mfrm(f, fit_method="plugin")
  design<-f$encoding$retained_data[c('Person','Rater','Criterion')]
  extra<-design[1,];extra$Person<-'unobserved_person';design<-rbind(design,extra)
  z<-mfrmplanr:::simulation_diagnostics(f,design,'test',1L,'ready')
@@ -83,3 +83,25 @@ if(requireNamespace('mfrmr',quietly=TRUE)&&utils::packageVersion('mfrmr')>='0.3.
    stopifnot(isTRUE(all.equal(m$FairM[k], direct$FairM)), isTRUE(all.equal(m$FairZ[k], direct$FairZ)))
  }
 }
+
+# Refit each draw and request both diagnostic methods independently.
+s <- y
+for (i in 1:2) {
+  f <- fit_design_replicate(s, "test", i)
+  plug <- mfrmr::diagnose_mfrm(f, fit_method = "plugin")$measures
+  post <- mfrmr::diagnose_mfrm(f, fit_method = "posterior")$measures
+  stored <- subset(s$diagnostics$measures, Replicate == i)
+  key <- function(x) paste(x$Facet, x$Level)
+  plug <- plug[match(key(stored), key(plug)), ]
+  post <- post[match(key(stored), key(post)), ]
+  for (metric in c("Infit", "Outfit", "InfitZSTD", "OutfitZSTD")) {
+    col <- if (endsWith(metric, "ZSTD")) metric else paste0(metric, "MnSq")
+    stopifnot(isTRUE(all.equal(stored[[metric]], plug[[col]], tolerance = 1e-9)),
+              isTRUE(all.equal(stored[[paste0("Post", metric)]], post[[col]], tolerance = 1e-9)))
+  }
+}
+flagged <- function(basis) {
+  tab <- summary(s, type = "fit_screen", fit_basis = basis)
+  subset(tab, Scope == "any_rater" & Metric == "Either" & Direction == "outside")$Flagged
+}
+stopifnot(identical(flagged("plugin"), 2L), identical(flagged("posterior"), 0L))
