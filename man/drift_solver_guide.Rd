@@ -115,6 +115,18 @@ scoring window, evaluate detection at the intended change size and check
 interval coverage before using individual rater flags.
 }
 \examples{
+# A two-day pilot illustrates the denominator for trajectory error.
+# A single roster cannot establish a detection rate.
+pilot <- simulate_drift_design(n_waves = 2L, examinees_per_wave = 8L,
+                               n_raters = 3L, daily_anchors = 2L,
+                               n_criteria = 2L, nsim = 1L, seed = 2208001L)
+s <- pilot$summary
+s[c("PlannedReplicates", "DriftEvaluated", "TrajectoryRMSE_Drift")]
+stopifnot(s$PlannedReplicates == 1L,
+          (s$DriftEvaluated == 0L) == is.na(s$TrajectoryRMSE_Drift))
+
+# Compare three solver settings on the same four-day roster.
+\donttest{
 if (requireNamespace("mfrmr", quietly = TRUE)) {
   same_roster <- function(limit, method) {
     x <- simulate_drift_design(daily_anchors = 4L, nsim = 1L, seed = 2208001L,
@@ -124,6 +136,7 @@ if (requireNamespace("mfrmr", quietly = TRUE)) {
   }
   rbind(same_roster(60L, "em_laplace"), same_roster(300L, "em_laplace"),
         same_roster(60L, "full_laplace"))
+}
 }
 }
 \seealso{\code{\link{simulate_drift_design}()}}

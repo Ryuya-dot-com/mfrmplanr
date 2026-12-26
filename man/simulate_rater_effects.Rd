@@ -155,10 +155,13 @@ See \link{drift_solver_guide} for the decision guide, boundary cases and worked 
 \examples{
 make_rater_slopes(paste0("r", 1:4), slope_sd = 0.25)
 make_centrality_thresholds(paste0("r", 1:4), c(-1.2, -0.4, 0.4, 1.2), centrality_sd = 0.30)
+# Allow up to 300 EM iterations for the four-day design.
+\donttest{
 if (requireNamespace("mfrmr", quietly = TRUE)) {
   plan <- simulate_drift_design(daily_anchors = 4L, nsim = 1L,
                                 maxit = 300L, eb_method = "em_laplace")
   plan$summary[c("DailyAnchors", "PlannedReplicates", "DriftEvaluated",
                  "DriftMaxIterations", "DriftEBMethod")]
+}
 }
 }

@@ -19,7 +19,8 @@ out <- normalizePath("results", winslash = "/")
 file <- function(...) file.path(out, ...)
 deps <- trimws(gsub("\\([^)]*\\)", "", unlist(strsplit(
   desc[1, c("Imports", "Suggests", "Enhances")], ","))))
-packages <- unique(c(deps, "codetools", "rcmdcheck", "pkgbuild", "digest", "testthat", "jsonlite", "RSpectra"))
+packages <- unique(c(deps, "codetools", "rcmdcheck", "pkgbuild", "digest", "testthat", "jsonlite", "RSpectra",
+                     if (timed) "V8"))
 versions <- vapply(packages, function(pkg) as.character(packageVersion(pkg)), "")
 write.csv(data.frame(Package = packages, Version = unname(versions)),
           file("dependency-versions.csv"), row.names = FALSE)
@@ -49,7 +50,7 @@ build_time <- proc.time() - started
 tests <- list.files("planner/tests", pattern = "[.]R$")
 stopifnot(length(tests) > 0L, all(file.path("mfrmplanr", "tests", tests) %in%
                                    utils::untar(tarball, list = TRUE)))
-args <- if (timed) c("--as-cran", "--timings") else "--no-manual"
+args <- if (timed) c("--as-cran", "--timings") else c("--no-manual", "--run-donttest")
 check <- rcmdcheck::rcmdcheck(path = tarball, args = args, build_args = character(),
                             check_dir = file("check"), error_on = "never")
 root <- file("check", "mfrmplanr.Rcheck")
@@ -59,7 +60,12 @@ status <- grep("^Status:", lines, value = TRUE)
 outputs <- file.path(root, "tests", paste0(tests, "out"))
 passed <- file.exists(outputs) & file.size(outputs) > 0
 write.csv(data.frame(Test = tests, OutputPresent = passed), file("tests.csv"), row.names = FALSE)
-complete <- "* DONE" %in% lines && length(status) == 1L && all(passed) &&
+# Check the output as well as the presence of the example in the source.
+examples <- readLines(file.path(root, "mfrmplanr-Ex.Rout"), warn = FALSE)
+ran_examples <- all(vapply(c("calibration_reps = 199L", "FractionNegative", "same_roster(300L",
+                            "same_roster(60L", "TrajectoryRMSE_Drift", "maxit = 300L"),
+                          function(token) any(grepl(token, examples, fixed = TRUE)), logical(1)))
+complete <- "* DONE" %in% lines && length(status) == 1L && ran_examples && all(passed) &&
   !length(list.files(file.path(root, "tests"), pattern = "[.]Rout[.]fail$"))
 receipt <- list(Contract = "mfrmplanr_check_v1", Cell = cell,
   CandidateGitCommit = commit, CandidateGitTree = revision("planner", "HEAD:"),

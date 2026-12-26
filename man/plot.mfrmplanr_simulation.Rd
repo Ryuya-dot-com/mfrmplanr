@@ -5,7 +5,8 @@
 time, separating conditional precision from availability across all planned scores.}
 \usage{
 \method{plot}{mfrmplanr_simulation}(x, y = NULL,
-  type = c("precision", "availability", "overview", "error", "difference", "contrasts", "coverage"),
+  type = c("precision", "availability", "overview", "error",
+           "difference", "contrasts", "coverage"),
   metric = c("person", "fair", "rater", "contrast_width", "contrast_half_width",
              "person_available", "fair_available",
              "person_r2", "scale_ratio"),

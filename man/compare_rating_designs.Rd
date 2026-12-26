@@ -286,13 +286,14 @@ if (requireNamespace("mfrmr", quietly = TRUE) &&
     print(res$plans)
     print(res$contrast)
   }
-  }
+  # Recompute the forecasts under two changes to the planning assumptions.
   if ("shared_fraction" \%in\% names(formals(mfrmr::classification_table)))
     summary(candidates, type = "additional", reference = "first", fit = pilot,
             theta_weights = "fitted", shared_fraction = 0.5)
   if ("severity_shift" \%in\% names(formals(mfrmr::classification_table)))
     summary(candidates, type = "budget", reference = "first", fit = pilot,
             theta_weights = "fitted", severity_shift = c(additional = -0.4))
+  }
 }
 comparison$audits$split$raters
 }

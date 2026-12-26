@@ -8,7 +8,7 @@ permissions:
   contents: read
 
 env:
-  MFRMR_SHA: '545b3c0cc48ae0e59359af2c530d08187bb7794a'
+  MFRMR_SHA: '7096cf5c0349eb698330948786ec6da77d6b9898'
   R_KEEP_PKG_SOURCE: 'yes'
   _R_CHECK_FORCE_SUGGESTS_: 'true'
   OMP_NUM_THREADS: '1'
@@ -78,7 +78,8 @@ jobs:
       - uses: r-lib/actions/setup-r-dependencies@v2
         with:
           cache: always
-          cache-version: 'planner-1-${{ env.MFRMR_SHA }}'
+          # The lockfile tracks dependencies. The pinned engine is rebuilt separately.
+          cache-version: 'planner-2'
           needs: check
           extra-packages: |
             any::codetools
@@ -88,6 +89,7 @@ jobs:
             any::jsonlite
             any::RSpectra
             any::testthat
+            ${{ matrix.id == 'windows-cran-timing' && 'any::V8' || '' }}
             ${{ runner.os == 'macOS' && 'knitr=?source, xfun=?source' || '' }}
 
       - name: Install the pinned engine outside the dependency cache
